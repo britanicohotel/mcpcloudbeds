@@ -74,6 +74,24 @@ Para resolver:
   copiada; chave da organização sem a propriedade 7830 marcada; aprovação dos
   escopos (login + approve) não concluída.
 
+**Resolvido às 18:28 UTC:**
+
+- **Chave:** o dono recriou a chave e colou no `.dev.vars`.
+- **Conferência local:** `getHotels` deu 200, e as 10 leituras da API clássica
+  mais `getRoomBlocks` deram 200.
+- **Worker:** a chave foi para o segredo do Worker por pipe, sem aparecer em
+  lugar nenhum (18:29 UTC).
+- **Conferido no Worker publicado**, pelo Inspector:
+  - `cloudbeds_ler` em `getHotels` e `getRooms` respondem;
+  - a **prévia** de `cloudbeds_escrever` (`postHousekeepingStatus`, quarto 3 -
+    HAMPSTEAD, `clean`) funciona de ponta a ponta: o login chega à ferramenta
+    ("só para britanicohotel"), o token é gravado no KV e nada é alterado. O
+    token venceu sem uso.
+- **Achado:** `getHousekeepingStatus` responde "This feature is not available
+  for your property". O módulo de governança não está ativo no hotel, então a
+  escrita de governança provavelmente também não funciona.
+- **Falta:** o teste controlado de uma escrita real, com o ok do dono na hora.
+
 - **E1** feita: regras e decisões (`b803138`).
 - **E2** feita: dados de hóspede completos e cartão nunca.
   - `removerCartoes` vale para toda saída e para as mensagens de erro;
