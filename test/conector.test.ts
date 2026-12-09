@@ -6,9 +6,9 @@ import { extractNights, kpis, onBooksAt } from "../src/analytics/metrics";
 import { BudgetExceededError, CloudbedsClient, CloudbedsError, MISSING_KEY_MESSAGE } from "../src/cloudbeds/client";
 import { withAllowlist } from "../src/auth/gate";
 import { isAllowed } from "../src/auth/utils";
-import { maskEmail, maskPhone } from "../src/privacy";
+import { removerCartoes } from "../src/privacy";
 import { registerTools } from "../src/tools/register";
-import { fakeCloudbeds, PLANTED_PII, res } from "./fake-cloudbeds";
+import { fakeCloudbeds, PLANTED_CARD, PLANTED_PII, res } from "./fake-cloudbeds";
 
 const ENV = {
 	HOTEL_TIMEZONE: "America/Sao_Paulo",
@@ -166,22 +166,46 @@ describe("acesso", () => {
 	});
 });
 
-describe("privacidade", () => {
-	it("mascara preservando a cauda", () => {
-		expect(maskEmail("joana.silva@example.com")).toBe("j***@example.com");
-		expect(maskPhone("+55 54 99876-5432")).toBe("***5432");
+describe("privacidade (decisão 1: dados de hóspede completos, cartão nunca)", () => {
+	it("dados pessoais plantados saem completos pela ferramenta de reservas", async () => {
+		const { call, fake } = await connect();
+		const out = await call("cloudbeds_listar_reservas", { checkin_de: "2026-07-01" });
+		expect(out.isError, out.text).toBe(false);
+		for (const [campo, valor] of Object.entries(PLANTED_PII)) {
+			expect(out.text, `faltou ${campo}`).toContain(valor);
+		}
+		const r = out.json().reservas[0];
+		expect(r.hospedes[0]).toMatchObject({ guestFirstName: "Joana", guestEmail: PLANTED_PII.email, guestCellPhone: PLANTED_PII.phone });
+		// A chamada real só traz hóspedes e campos personalizados se pedir.
+		expect(fake.calls[0]!.url.searchParams.get("includeGuestsDetails")).toBe("true");
+		expect(fake.calls[0]!.url.searchParams.get("includeCustomFields")).toBe("true");
+		// Lista de permitidos das ferramentas de reserva: campo inventado não aparece.
+		expect(out.text).not.toContain("campoNovoQueACloudbedsInventou");
 	});
-	it("nenhum dado pessoal plantado sai pela ferramenta de reservas", async () => {
+
+	it("nenhum dado de cartão sai, nem dentro de texto livre", async () => {
 		const { call } = await connect();
 		const out = await call("cloudbeds_listar_reservas", { checkin_de: "2026-07-01" });
-		expect(out.isError).toBe(false);
-		for (const [campo, valor] of Object.entries(PLANTED_PII)) {
-			expect(out.text, `vazou ${campo}`).not.toContain(valor);
+		for (const [campo, valor] of Object.entries(PLANTED_CARD)) {
+			expect(out.text, `vazou cartão: ${campo}`).not.toContain(valor);
 		}
-		expect(out.text).not.toContain("campoNovoQueACloudbedsInventou");
-		const r = out.json().reservas[0];
-		expect(r.guestName).toBe("Joana Silva");
-		expect(r.hospedes[0]).toMatchObject({ guestFirstName: "Joana", email: "j***@example.com", telefone: "***5432" });
+		expect(out.text).not.toMatch(/cardsOnFile|channelProvidedCreditCard/);
+		expect(out.text).toContain("[cartão removido]");
+	});
+
+	it("removerCartoes: campos de cartão em qualquer nível saem; IDs e validade de documento ficam", () => {
+		const entrada = {
+			reservationID: "4111111111111111",
+			pagamentos: [{ cardType: "Visa", cardLast4: "1111", amount: 10, nota: "pago com 5500 0055 5555 5559" }],
+			hospede: { guestDocumentExpirationDate: "2031-05-20", telefone: "54999876543", nota: "4111111111111112 não é cartão (Luhn)" },
+			paging: { nextPageToken: "abc" },
+		};
+		const saida = removerCartoes(entrada) as typeof entrada;
+		expect(saida.reservationID).toBe("4111111111111111");
+		expect(saida.pagamentos[0]).toEqual({ amount: 10, nota: "pago com [cartão removido]" });
+		expect(saida.hospede).toEqual(entrada.hospede);
+		expect(saida.paging).toEqual({ nextPageToken: "abc" });
+		expect(entrada.pagamentos[0]!.cardType).toBe("Visa"); // não altera o original
 	});
 });
 

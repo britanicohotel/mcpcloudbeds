@@ -38,7 +38,16 @@ Atualizado no mesmo commit de cada fase.
 ## Onde parou
 
 **09/12/2026: etapas E1 a E4 em execução** (ver "Decisões do dono em
-09/12/2026"). Antes disso, a Fase 5 tinha sido antecipada: verificação e
+09/12/2026").
+
+- **E1** feita: regras e decisões (`b803138`).
+- **E2** feita: dados de hóspede completos e cartão nunca.
+  - `removerCartoes` vale para toda saída e para as mensagens de erro;
+  - `listar_reservas` e `movimento_do_dia` pedem `includeGuestsDetails`, e a
+    listagem também `includeCustomFields`;
+  - os testes de privacidade foram reescritos: o dado pessoal plantado TEM de
+    sair, e cartão nunca, inclusive dentro de texto;
+  - 4 provas por sabotagem. Antes disso, a Fase 5 tinha sido antecipada: verificação e
 correções em 24/11/2026, descritas em "Verificação com a chave real" e
 "Correções de 24/11/2026".
 

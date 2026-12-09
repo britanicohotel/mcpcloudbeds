@@ -17,7 +17,7 @@ import {
 	physicalRooms,
 } from "../cloudbeds/endpoints";
 import { addDays, assertIsoDate, diffDays, todayIn } from "../analytics/dates";
-import { sanitizeReservation } from "../privacy";
+import { redactCardNumbers, removerCartoes, sanitizeReservation } from "../privacy";
 import { pace, performance } from "./analytics";
 
 const MAX_OUTPUT_CHARS = 90_000;
@@ -32,7 +32,8 @@ export interface ToolContext {
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
 function ok(payload: unknown): ToolResult {
-	let text = JSON.stringify(payload, null, 1);
+	// Camada global da decisão 1: nenhum dado de cartão sai, por nenhuma ferramenta.
+	let text = JSON.stringify(removerCartoes(payload), null, 1);
 	if (text.length > MAX_OUTPUT_CHARS) {
 		text = `${text.slice(0, MAX_OUTPUT_CHARS)}\n… [resposta truncada em ${MAX_OUTPUT_CHARS} caracteres — refine o filtro ou use paginação]`;
 	}
@@ -57,7 +58,8 @@ function fail(err: unknown): ToolResult {
 	} else {
 		text = `Erro: ${(err as Error).message ?? String(err)}`;
 	}
-	return { content: [{ type: "text", text }], isError: true };
+	// A mensagem de erro carrega trecho da resposta da Cloudbeds: também passa pelo filtro.
+	return { content: [{ type: "text", text: redactCardNumbers(text) }], isError: true };
 }
 
 async function run(fn: () => Promise<unknown>): Promise<ToolResult> {
@@ -117,7 +119,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 		{
 			title: "Listar reservas",
 			description:
-				"Lista reservas com filtros de check-in, check-out, data de criação e status. Dados pessoais minimizados (e-mail e telefone mascarados; sem documento, endereço ou cartão). Máximo de 100 por página.",
+				"Lista reservas com filtros de check-in, check-out, data de criação e status, com os dados completos dos hóspedes (contato, documento, endereço, nascimento, nacionalidade, campos personalizados). Dados de cartão nunca saem. Máximo de 100 por página.",
 			inputSchema: z.object({
 				checkin_de: isoDate.optional(),
 				checkin_ate: isoDate.optional(),
@@ -145,6 +147,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 						resultsTo: a.criada_ate ? `${a.criada_ate} 23:59:59` : undefined,
 						status: a.status,
 						includeAllRooms: true,
+						// Sem isto a chamada real não traz guestList (verificado em 24/11/2026).
+						includeGuestsDetails: true,
+						includeCustomFields: true,
 						pageNumber: a.pagina,
 						pageSize: a.por_pagina,
 					},
@@ -163,7 +168,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 		{
 			title: "Detalhe de uma reserva",
 			description:
-				"Uma reserva pelo ID: status, datas, quartos, valores, saldo, origem e hóspedes (dados pessoais minimizados).",
+				"Uma reserva pelo ID: status, datas, quartos, valores, saldo, origem e hóspedes com dados completos. Dados de cartão nunca saem.",
 			inputSchema: z.object({ reservation_id: z.string().min(1) }),
 			annotations: READ_ONLY,
 		},
@@ -186,7 +191,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 			run(async () => {
 				const client = ctx.makeClient();
 				const day = a.data ?? todayIn(tz);
-				const q = { includeAllRooms: true, pageSize: 100 };
+				const q = { includeAllRooms: true, includeGuestsDetails: true, pageSize: 100 };
 				type L = { data: Record<string, unknown>[]; total?: number };
 				const arrivals = await client.classic<L>("getReservations", { ...q, checkInFrom: day, checkInTo: day });
 				const departures = await client.classic<L>("getReservations", { ...q, checkOutFrom: day, checkOutTo: day });

@@ -6,13 +6,23 @@
 import { CloudbedsClient } from "../src/cloudbeds/client";
 import type { ReservationWithRates } from "../src/cloudbeds/endpoints";
 
+/** Dados pessoais plantados: pela decisão 1 (acesso total), TÊM de aparecer. */
 export const PLANTED_PII = {
 	document: "98765432100",
 	email: "joana.silva@example.com",
 	phone: "+55 54 99876-5432",
 	birth: "1987-03-14",
 	address: "Rua Secreta 123",
-	card: "4111111111111111",
+	nationality: "Uruguaia",
+};
+
+/** Dados de cartão plantados: NUNCA podem aparecer em resposta nenhuma. */
+export const PLANTED_CARD = {
+	cardNumber: "4111111111111111",
+	channelCard: "5500005555555559",
+	cvv: "cvv-plantado-918",
+	expiry: "exp-plantado-12/29",
+	inText: "4012 8888 8888 1881",
 };
 
 export interface Call {
@@ -154,9 +164,11 @@ export function fakeCloudbeds(reservations: ReservationWithRates[]) {
 				return json({ success: true, data, count: data.length, total: filtered.length });
 			}
 			case "/api/v1.3/getReservations": {
-				// REFUTADO em 24/11/2026 (ESTADO.md): a chamada padrão real NÃO traz guestList, e-mail,
-				// cartão nem customFields. Este formato só existe para o teste de privacidade, que a
-				// Fase 1 refaz.
+				// CONFIRMADO em 24/11/2026 (ESTADO.md): a chamada padrão real NÃO traz guestList nem
+				// customFields; vêm só com includeGuestsDetails / includeCustomFields. Os campos de
+				// cartão abaixo são plantados para provar que nunca saem.
+				const detalhes = q.get("includeGuestsDetails") === "true";
+				const custom = q.get("includeCustomFields") === "true";
 				const data = [
 					{
 						reservationID: "R1",
@@ -165,21 +177,30 @@ export function fakeCloudbeds(reservations: ReservationWithRates[]) {
 						startDate: "2026-07-10",
 						endDate: "2026-07-12",
 						guestEmail: PLANTED_PII.email,
-						cardsOnFile: [{ cardNumber: PLANTED_PII.card }],
-						customFields: [{ customFieldName: "Document", customFieldValue: PLANTED_PII.document }],
-						guestList: {
-							"1": {
-								guestFirstName: "Joana",
-								guestLastName: "Silva",
-								guestEmail: PLANTED_PII.email,
-								guestCellPhone: PLANTED_PII.phone,
-								guestBirthdate: PLANTED_PII.birth,
-								guestAddress: PLANTED_PII.address,
-								guestDocumentNumber: PLANTED_PII.document,
-								taxID: PLANTED_PII.document,
-								isMainGuest: true,
-							},
-						},
+						cardsOnFile: [{ cardNumber: PLANTED_CARD.cardNumber, cvv: PLANTED_CARD.cvv, expMonth: PLANTED_CARD.expiry }],
+						channelProvidedCreditCard: { number: PLANTED_CARD.channelCard },
+						...(custom
+							? { customFields: [{ customFieldName: "Observação", customFieldValue: `cartão do hóspede ${PLANTED_CARD.inText}` }] }
+							: {}),
+						...(detalhes
+							? {
+									guestList: {
+										"1": {
+											guestID: "555",
+											guestFirstName: "Joana",
+											guestLastName: "Silva",
+											guestEmail: PLANTED_PII.email,
+											guestCellPhone: PLANTED_PII.phone,
+											guestBirthdate: PLANTED_PII.birth,
+											guestAddress: PLANTED_PII.address,
+											guestDocumentNumber: PLANTED_PII.document,
+											guestDocumentExpirationDate: "2031-05-20",
+											guestNationality: PLANTED_PII.nationality,
+											isMainGuest: true,
+										},
+									},
+								}
+							: {}),
 						campoNovoQueACloudbedsInventou: "não deveria aparecer",
 					},
 				];

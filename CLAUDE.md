@@ -28,10 +28,18 @@ implantação no `README.md`.
    Liberar qualquer item dessa faixa exige decisão explícita do dono.
    `postRoomAssign` nunca vai com `adjustPrice` ou `overrideRates` verdadeiro,
    porque trocar o preço junto é ajuste financeiro.
-2. **Dados pessoais por lista de permitidos.** Toda reserva passa por
-   `sanitizeReservation`. Campo novo só sai se for acrescentado à lista, com
-   motivo. Documento, nascimento, endereço, CPF/taxID, cartões e campos
-   personalizados nunca saem.
+2. **Dados de hóspede completos; cartão nunca** (decisão 1). Toda saída de
+   toda ferramenta passa por `removerCartoes` (`src/privacy.ts`), uma lista de
+   bloqueio que vence qualquer lista de permitidos:
+   - campos de cartão saem em qualquer nível (`cardsOnFile`,
+     `channelProvidedCreditCard`, número, validade, CVV, `last4`);
+   - número de cartão dentro de texto livre vira "[cartão removido]" (prefixo
+     de bandeira + Luhn);
+   - as mensagens de erro passam pelo mesmo filtro.
+
+   As ferramentas de reserva ainda usam a lista de permitidos de
+   `sanitizeReservation`, agora com os dados completos do hóspede. Dado
+   pessoal de hóspede não vai para o D1 (decisão 2).
 3. **A allowlist do GitHub barra antes de emitir token** (`/callback`) e de novo
    a cada chamada (`withAllowlist` em `src/auth/gate.ts`). A segunda barreira
    lê as props do token em `ctx.props`: `getMcpAuthContext()` devolve undefined

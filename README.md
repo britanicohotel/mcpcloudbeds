@@ -48,9 +48,8 @@ Definições das métricas (também vão na resposta de cada ferramenta):
 - **Cloudbeds**: 10 requisições/s; páginas de 100. O cliente espaça as chamadas
   em 120 ms. A chave deste conector deve ser **separada** da do hub, para que um
   não consuma o limite do outro e para poder ser revogada sozinha.
-- **Dados pessoais**: a saída passa por lista de campos permitidos
-  (`src/privacy.ts`). Documento, nascimento, endereço, CPF, cartões e campos
-  personalizados nunca saem; e-mail e telefone saem mascarados.
+- **Dados pessoais**: os dados de hóspede saem completos. Dados de cartão nunca
+  saem, por nenhuma ferramenta (`src/privacy.ts`, `removerCartoes`).
 
 ## Implantação, passo a passo
 

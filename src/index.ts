@@ -8,7 +8,7 @@
  *      ALLOWED_GITHUB_LOGINS recebem token.
  *   3. apiHandler confere a allowlist de novo a cada chamada — tirar alguém da
  *      lista corta o acesso na hora, sem esperar o token expirar.
- *   4. Ferramentas só de leitura, com dados pessoais minimizados.
+ *   4. Ferramentas: dados de hóspede completos e cartão nunca (src/privacy.ts).
  */
 import { env } from "cloudflare:workers";
 import OAuthProvider from "@cloudflare/workers-oauth-provider";
@@ -24,7 +24,7 @@ const SERVER_INSTRUCTIONS = `Conector de leitura da Cloudbeds do Hotel Britânic
 - Para ocupação, ADR, RevPAR e comparação com o ano anterior use cloudbeds_desempenho_periodo; para carteira futura, cloudbeds_pace.
 - Cada chamada aceita no máximo ${env.MAX_PERIOD_DAYS || 62} noites; para um ano, chame mês a mês e some.
 - A receita é a de diárias registradas na Cloudbeds, sem consumos e sem a taxa de serviço de 10%.
-- Dados pessoais vêm minimizados por desenho; não tente reconstruí-los.`;
+- Dados de hóspede vêm completos (contato, documento, endereço, nascimento). Dados de cartão nunca saem do conector.`;
 
 function createServer() {
 	// Uma instância por requisição: o SDK v2 não aceita instância global reaproveitada.
