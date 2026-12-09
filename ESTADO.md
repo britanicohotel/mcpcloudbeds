@@ -15,19 +15,43 @@ Atualizado no mesmo commit de cada fase.
   ou com `git stash`, e restaurar dela. Nunca `git checkout` sobre trabalho não
   commitado.
 
+## Decisões do dono em 09/12/2026 (mudam o plano original)
+
+- **Uma chave só**, com todos os escopos, já no Worker como
+  `CLOUDBEDS_API_KEY` (trocada pelo painel em 09/12, versão `1597eea6`). Não
+  existe `CLOUDBEDS_API_KEY_ESCRITA`.
+- **Um MCP só**, para ler e alterar pelo chat do Claude tudo o que a API
+  oferece, exceto a faixa bloqueada (CLAUDE.md, regra 1). **Financeiro e
+  exclusões ficam bloqueados.**
+- **Menos trabalho para o dono:** commit, push e deploy ficam com o Claude.
+  Paradas só em dois pontos: a aprovação do plano (feita) e antes da primeira
+  escrita real em produção.
+- **Plano em curso:**
+  - E1: base com a chave única;
+  - E2: dados pessoais completos, cartão nunca (era a Fase 1);
+  - E3: catálogo gerado da documentação + `cloudbeds_catalogo` e
+    `cloudbeds_ler` (era a Fase 2);
+  - E4: `cloudbeds_escrever` genérico com prévia, token e auditoria (era a
+    Fase 6, ampliada);
+  - E5, depois: espelho no D1 e webhooks (Fases 3 e 4).
+
 ## Onde parou
 
-**Fase 5 antecipada, antes da Fase 1: verificação e correções feitas em
-24/11/2026.** O resultado está em "Verificação com a chave real" e em
-"Correções de 24/11/2026". Esperando o ok do dono para a Fase 1.
+**09/12/2026: etapas E1 a E4 em execução** (ver "Decisões do dono em
+09/12/2026"). Antes disso, a Fase 5 tinha sido antecipada: verificação e
+correções em 24/11/2026, descritas em "Verificação com a chave real" e
+"Correções de 24/11/2026".
 
 Da Fase 5 ainda falta o que depende de outras fases: o backfill e os números de
 out/2026 pelo D1 (Fase 3) e a execução do script de webhooks (Fase 4).
 
-- A CLOUDBEDS_API_KEY está no Worker (painel, tipo Secret) e no `.dev.vars`
-  (comprimento 37, prefixo `cbat_`). O dono recriou a chave com todos os
-  escopos de leitura. O segredo do Worker funciona: as ferramentas responderam
-  em 24/11 depois do deploy. Não dá para ver se é a mesma chave do `.dev.vars`.
+- **Chaves:**
+  - no Worker: a chave única nova, desde 09/12;
+  - no `.dev.vars`: ainda a chave anterior, de 25/11, que segue válida para
+    leitura (getHotels deu 200 em 09/12). Basta para testar leituras pelos
+    scripts locais;
+  - os escopos da chave nova, inclusive os de escrita, só se confirmam pelo
+    Worker.
 - Toda ferramenta chamada no Worker publicado fala com a Cloudbeds de verdade.
   O dono já usou o conector pelo chat, e os achados estão abaixo.
 - O erro "chave da Cloudbeds ainda não configurada" não aparece mais em

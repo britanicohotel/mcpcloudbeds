@@ -1,15 +1,33 @@
 # CLAUDE.md — cloudbeds-mcp
 
-Conector MCP remoto (Cloudflare Workers, plano Free) que dá ao Claude leitura da
-Cloudbeds do Hotel Britânico (propriedade 7830). Instruções de implantação no
-`README.md`.
+Conector MCP remoto (Cloudflare Workers, plano Free) que dá ao Claude leitura e
+escrita na Cloudbeds do Hotel Britânico (propriedade 7830). Instruções de
+implantação no `README.md`.
 
 ## Regras invioláveis
 
-1. **Só leitura.** O cliente (`src/cloudbeds/client.ts`) só faz GET na API
-   clássica; o único POST é a consulta da Insights API. Qualquer ferramenta de
-   escrita exige decisão explícita do Nino, allowlist própria de endpoints,
-   chave separada com escopo `write:*` e confirmação na ferramenta.
+1. **Leitura livre; escrita só por `cloudbeds_escrever`, com prévia e
+   confirmação.** Por decisão do dono (09/12/2026), há **uma chave só**,
+   `CLOUDBEDS_API_KEY`, com todos os escopos, e **um MCP só**. A proteção está
+   no código, não na chave. Toda escrita segue o mesmo caminho:
+   - o endpoint precisa estar no catálogo (`src/cloudbeds/catalogo.json`, gerado
+     da documentação) na faixa `escrita`;
+   - a prévia lê o estado atual e emite um token de uso único no KV, válido por
+     10 minutos e preso ao login e ao pedido;
+   - só com o token a escrita executa; depois relê e confirma;
+   - fica registrada no D1 (tabela `escritas`), sem dado pessoal de hóspede.
+
+   A faixa `bloqueada` nunca executa:
+   - cartões; usuários, credenciais, chaves e OAuth; fechaduras;
+   - anonimização e exclusão de hóspede;
+   - financeiro: pagamentos, estornos, void, ajustes, lançamento de itens,
+     depósitos, contas a receber e configuração contábil;
+   - exclusões em geral (método DELETE e métodos `delete*`);
+   - assinatura de webhooks, que manda dados para fora.
+
+   Liberar qualquer item dessa faixa exige decisão explícita do dono.
+   `postRoomAssign` nunca vai com `adjustPrice` ou `overrideRates` verdadeiro,
+   porque trocar o preço junto é ajuste financeiro.
 2. **Dados pessoais por lista de permitidos.** Toda reserva passa por
    `sanitizeReservation`. Campo novo só sai se for acrescentado à lista, com
    motivo. Documento, nascimento, endereço, CPF/taxID, cartões e campos
