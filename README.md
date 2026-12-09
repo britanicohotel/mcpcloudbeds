@@ -26,6 +26,8 @@ Claude ──OAuth 2.1──▶ Worker (este repositório) ──x-api-key──
 | `cloudbeds_pace` | carteira futura vs mesma antecedência do ano anterior + pickup | 1 + páginas |
 | `cloudbeds_insights_status` | o hotel tem Insights API? datasets e relatórios-padrão | 3 |
 | `cloudbeds_insights_consulta` | ReportQuery direto na Insights API | 1 |
+| `cloudbeds_catalogo` | procura entre os endpoints da documentação (leitura, escrita, bloqueado) | 0 |
+| `cloudbeds_ler` | executa qualquer leitura do catálogo, com paginação e cache de cadastros | 1 + páginas |
 
 Definições das métricas (também vão na resposta de cada ferramenta):
 

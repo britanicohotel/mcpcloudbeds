@@ -1,6 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { BudgetExceededError, CloudbedsClient, CloudbedsError, MissingApiKeyError } from "../cloudbeds/client";
+import type { CloudbedsClient } from "../cloudbeds/client";
+import { registerGenericTools } from "./generico";
+import { run } from "./resultado";
 import {
 	currencyCode,
 	flattenSources,
@@ -17,57 +19,21 @@ import {
 	physicalRooms,
 } from "../cloudbeds/endpoints";
 import { addDays, assertIsoDate, diffDays, todayIn } from "../analytics/dates";
-import { redactCardNumbers, removerCartoes, sanitizeReservation } from "../privacy";
+import { sanitizeReservation } from "../privacy";
 import { pace, performance } from "./analytics";
 
-const MAX_OUTPUT_CHARS = 90_000;
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
 export interface ToolContext {
 	env: Env;
 	/** Fábrica injetável: nos testes, devolve um cliente com fetch simulado. */
 	makeClient: () => CloudbedsClient;
-}
-
-type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
-
-function ok(payload: unknown): ToolResult {
-	// Camada global da decisão 1: nenhum dado de cartão sai, por nenhuma ferramenta.
-	let text = JSON.stringify(removerCartoes(payload), null, 1);
-	if (text.length > MAX_OUTPUT_CHARS) {
-		text = `${text.slice(0, MAX_OUTPUT_CHARS)}\n… [resposta truncada em ${MAX_OUTPUT_CHARS} caracteres — refine o filtro ou use paginação]`;
-	}
-	return { content: [{ type: "text", text }] };
-}
-
-function fail(err: unknown): ToolResult {
-	let text: string;
-	if (err instanceof CloudbedsError) {
-		text = `${err.message}${err.requestId ? ` (X-Request-ID ${err.requestId})` : ""}`;
-		if (/does not have permission to VIEW report/i.test(err.message)) {
-			// Verificado em 24/11/2026: não é escopo da chave (recriada com todos os de
-			// leitura, o 403 continuou); é permissão do usuário no Insights.
-			text +=
-				" — no Insights, isso é permissão do USUÁRIO dono da chave para ver relatórios, não escopo da chave. " +
-				"Peça para liberar a visualização de relatórios do Insights a esse usuário. Os relatórios-padrão (stock reports) funcionam sem ela.";
-		} else if (err.status === 401 || err.status === 403) {
-			text += " — confira se a chave da Cloudbeds tem o escopo deste endpoint.";
-		}
-	} else if (err instanceof BudgetExceededError || err instanceof MissingApiKeyError) {
-		text = err.message;
-	} else {
-		text = `Erro: ${(err as Error).message ?? String(err)}`;
-	}
-	// A mensagem de erro carrega trecho da resposta da Cloudbeds: também passa pelo filtro.
-	return { content: [{ type: "text", text: redactCardNumbers(text) }], isError: true };
-}
-
-async function run(fn: () => Promise<unknown>): Promise<ToolResult> {
-	try {
-		return ok(await fn());
-	} catch (err) {
-		return fail(err);
-	}
+	/** KV para cache de cadastros e tokens de escrita (OAUTH_KV, com prefixos próprios). */
+	kv?: KVNamespace;
+	/** Login do GitHub de quem chama (props do token OAuth). */
+	quemChama?: () => string | undefined;
+	/** Onde a escrita registra a auditoria (D1 em produção; memória nos testes). */
+	auditoria?: import("./escrita").Auditoria;
 }
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use AAAA-MM-DD");
@@ -418,4 +384,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 				return insightsQuery(client, body, a.modo);
 			}),
 	);
+
+	// Catálogo, leitura genérica e escrita genérica (src/tools/generico.ts).
+	registerGenericTools(server, ctx);
 }

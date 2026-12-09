@@ -8,7 +8,9 @@
 		"cf-typegen": "wrangler types --strict-vars=false",
 		"type-check": "tsc --noEmit",
 		"test": "vitest run",
-		"check": "tsc --noEmit && vitest run"
+		"check": "tsc --noEmit && vitest run",
+		"catalogo": "node scripts/gerar-catalogo.mjs",
+		"verificar": "node scripts/verificar-cloudbeds.mjs"
 	},
 	"dependencies": {
 		"@cloudflare/workers-oauth-provider": "^1.2.4",

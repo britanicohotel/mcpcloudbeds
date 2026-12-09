@@ -13,8 +13,10 @@
  *   - orçamento de subrequisições por invocação (o teto do plano é 50)
  *   - espaçamento mínimo entre chamadas, para não estourar 10 req/s
  *
- * Este cliente só faz leitura. Não há método POST/PUT para a API clássica aqui
- * de propósito: a escrita, quando vier, entra por uma allowlist própria.
+ * O cliente fala com qualquer endpoint, mas quem decide O QUE pode ser chamado
+ * é o catálogo (src/cloudbeds/catalogo.ts): as ferramentas só chamam `chamar`
+ * com entradas do catálogo, e escrita só passa por cloudbeds_escrever (prévia,
+ * token e auditoria). Ver CLAUDE.md, regra 1.
  */
 
 export const API_BASE = "https://api.cloudbeds.com";
@@ -66,6 +68,22 @@ export class BudgetExceededError extends Error {
 }
 
 export type Query = Record<string, string | number | boolean | undefined | null>;
+
+/**
+ * x-www-form-urlencoded no estilo da API clássica (PHP): objetos e listas
+ * aninhados viram colchetes, ex.: rates[0][interval][startDate]=2026-12-08.
+ */
+export function encodeForm(obj: Record<string, unknown>): string {
+	const pares: string[] = [];
+	const add = (chave: string, v: unknown) => {
+		if (v === undefined || v === null) return;
+		if (Array.isArray(v)) v.forEach((x, i) => add(`${chave}[${i}]`, x));
+		else if (typeof v === "object") for (const [k, x] of Object.entries(v as Record<string, unknown>)) add(`${chave}[${k}]`, x);
+		else pares.push(`${encodeURIComponent(chave)}=${encodeURIComponent(String(v))}`);
+	};
+	for (const [k, v] of Object.entries(obj)) add(k, v);
+	return pares.join("&");
+}
 
 export interface CloudbedsConfig {
 	/** undefined quando o segredo CLOUDBEDS_API_KEY não existe no Worker (ver src/env.d.ts). */
@@ -127,14 +145,45 @@ export class CloudbedsClient {
 		query: Query = {},
 		json?: unknown,
 	): Promise<T> {
-		return (await this.request(method, path, query, json)) as T;
+		return (await this.request(method, path, query, json === undefined ? undefined : { json })) as T;
+	}
+
+	/** X-Request-ID da última resposta (para auditoria e suporte). */
+	lastRequestId: string | null = null;
+
+	/**
+	 * Chamada genérica a um endpoint do catálogo. Na API clássica, acrescenta
+	 * propertyID (query no GET, corpo no POST/PUT) e transforma `success: false`
+	 * em erro. Corpo em form-urlencoded (clássica) ou JSON (demais APIs).
+	 */
+	async chamar<T = unknown>(op: {
+		metodo: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+		caminho: string;
+		host?: string;
+		query?: Query;
+		json?: unknown;
+		form?: Record<string, unknown>;
+	}): Promise<T> {
+		const classica = /^\/api\/v1\.\d+\//.test(op.caminho);
+		const query: Query = { ...(op.query ?? {}) };
+		let form = op.form;
+		if (classica && op.metodo === "GET" && query.propertyID === undefined && query.propertyIDs === undefined) query.propertyID = this.cfg.propertyId;
+		if (classica && form && form.propertyID === undefined) form = { propertyID: this.cfg.propertyId, ...form };
+		const corpo = form !== undefined ? { form } : op.json !== undefined ? { json: op.json } : undefined;
+		const body = await this.request(op.metodo, op.caminho, query, corpo, op.host);
+		if (classica && body && typeof body === "object" && (body as { success?: unknown }).success === false) {
+			const msg = (body as { message?: string }).message ?? "erro sem mensagem";
+			throw new CloudbedsError(`Cloudbeds recusou ${op.caminho}: ${msg}`, 200, this.lastRequestId, op.caminho);
+		}
+		return body as T;
 	}
 
 	private async request(
-		method: "GET" | "POST",
+		method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
 		path: string,
 		query: Query,
-		json?: unknown,
+		corpo?: { json?: unknown; form?: Record<string, unknown> },
+		host?: string,
 	): Promise<unknown> {
 		if (this.used >= this.budget) throw new BudgetExceededError(this.budget);
 		this.used += 1;
@@ -143,7 +192,9 @@ export class CloudbedsClient {
 		if (this.lastCallAt && wait > 0) await this.sleep(wait);
 		this.lastCallAt = Date.now();
 
-		const url = new URL(path, API_BASE);
+		// Só hosts da Cloudbeds (o catálogo é gerado da documentação oficial).
+		const base = host && /(^|\.)cloudbeds\.com$/.test(host) ? `https://${host}` : API_BASE;
+		const url = new URL(path, base);
 		for (const [k, v] of Object.entries(query)) {
 			if (v === undefined || v === null || v === "") continue;
 			url.searchParams.set(k, String(v));
@@ -154,14 +205,24 @@ export class CloudbedsClient {
 			"X-PROPERTY-ID": this.cfg.propertyId,
 			accept: "application/json",
 		};
-		if (json !== undefined) headers["content-type"] = "application/json";
+		// As APIs novas (contabilidade, v2, perfis...) documentam autenticação Bearer;
+		// a clássica e a Insights funcionam com x-api-key (verificado em 24/11/2026).
+		if (!/^\/(api\/v1\.|datainsights\/)/.test(path)) headers.authorization = `Bearer ${this.apiKey}`;
+		let payload: string | undefined;
+		if (corpo?.form !== undefined) {
+			headers["content-type"] = "application/x-www-form-urlencoded";
+			payload = encodeForm(corpo.form);
+		} else if (corpo?.json !== undefined) {
+			headers["content-type"] = "application/json";
+			payload = JSON.stringify(corpo.json);
+		}
 
 		let res: Response;
 		try {
 			res = await this.fetchImpl(url.toString(), {
 				method,
 				headers,
-				body: json === undefined ? undefined : JSON.stringify(json),
+				body: payload,
 				signal: AbortSignal.timeout(TIMEOUT_MS),
 			});
 		} catch (err) {
@@ -175,6 +236,7 @@ export class CloudbedsClient {
 		}
 
 		const requestId = res.headers.get("x-request-id");
+		this.lastRequestId = requestId;
 		const text = await res.text();
 		if (!res.ok) {
 			throw new CloudbedsError(

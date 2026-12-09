@@ -66,6 +66,11 @@ implantação no `README.md`.
 - `npm run dev` — Worker local em `http://localhost:8788/mcp`
 - `npm run deploy` — check + deploy
 - `npm run cf-typegen` — regenerar `worker-configuration.d.ts` após mudar `wrangler.jsonc`
+- `npm run catalogo` — regenerar `src/cloudbeds/catalogo.json` da documentação
+  (`-- --baixar` força baixar de novo). Revisar a lista de escritas e bloqueados
+  antes de commitar: a faixa é decidida por padrões em `scripts/gerar-catalogo.mjs`.
+- `npm run verificar` — conferência contra a Cloudbeds real com a chave do `.dev.vars`
+  (só nomes de campo, tipos e contagens; `-- --apenas=pms|fuso|insights|receita|bloqueios`)
 
 ## Estrutura
 
@@ -74,9 +79,16 @@ implantação no `README.md`.
 - `src/env.d.ts` — segredos opcionais, tipados à mão (fora de `secrets.required`)
 - `src/auth/` — login via GitHub (adaptado do template oficial da Cloudflare) e
   `gate.ts`, a allowlist por chamada
-- `src/cloudbeds/client.ts` — HTTP, orçamento de chamadas, espaçamento, erros
-- `src/cloudbeds/endpoints.ts` — endpoints de leitura e tipos
+- `src/cloudbeds/client.ts` — HTTP, orçamento de chamadas, espaçamento, erros;
+  `chamar` fala com qualquer API (form-urlencoded na clássica, JSON nas demais)
+- `src/cloudbeds/catalogo.json` — os endpoints da documentação com a faixa
+  (gerado; não editar à mão) e `catalogo.ts`, que resolve e monta as chamadas
+- `src/cloudbeds/endpoints.ts` — endpoints usados pelas ferramentas dedicadas
 - `src/analytics/` — datas e métricas (funções puras)
-- `src/tools/` — registro das ferramentas MCP e análises
-- `src/privacy.ts` — minimização de dados pessoais
+- `src/tools/register.ts` — ferramentas dedicadas (análises, reservas, tarifas)
+- `src/tools/generico.ts` — `cloudbeds_catalogo` e `cloudbeds_ler`
+- `src/tools/escrita.ts` — `cloudbeds_escrever` (prévia, token, auditoria)
+- `src/tools/resultado.ts` — formato de resposta; toda saída passa por `removerCartoes`
+- `src/privacy.ts` — dados de hóspede completos, cartão nunca
+- `scripts/` — gerador do catálogo e verificação contra a Cloudbeds real
 - `test/` — testes com Cloudbeds simulada

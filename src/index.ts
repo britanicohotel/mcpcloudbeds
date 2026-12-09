@@ -19,11 +19,12 @@ import { GitHubHandler } from "./auth/github-handler";
 import { CloudbedsClient } from "./cloudbeds/client";
 import { registerTools } from "./tools/register";
 
-const SERVER_INSTRUCTIONS = `Conector de leitura da Cloudbeds do Hotel Britânico (Gramado/RS, fuso America/Sao_Paulo, moeda BRL).
+const SERVER_INSTRUCTIONS = `Conector da Cloudbeds do Hotel Britânico (Gramado/RS, fuso America/Sao_Paulo, moeda BRL).
 - Comece por cloudbeds_visao_geral_hotel para saber a capacidade.
 - Para ocupação, ADR, RevPAR e comparação com o ano anterior use cloudbeds_desempenho_periodo; para carteira futura, cloudbeds_pace.
 - Cada chamada aceita no máximo ${env.MAX_PERIOD_DAYS || 62} noites; para um ano, chame mês a mês e some.
 - A receita é a de diárias registradas na Cloudbeds, sem consumos e sem a taxa de serviço de 10%.
+- Para qualquer outro dado da Cloudbeds: cloudbeds_catalogo acha o endpoint (palavras em inglês) e cloudbeds_ler executa a leitura.
 - Dados de hóspede vêm completos (contato, documento, endereço, nascimento). Dados de cartão nunca saem do conector.`;
 
 function createServer() {
@@ -36,6 +37,8 @@ function createServer() {
 		env,
 		makeClient: () =>
 			new CloudbedsClient({ apiKey: env.CLOUDBEDS_API_KEY, propertyId: env.CLOUDBEDS_PROPERTY_ID }),
+		// Cache de cadastros (prefixo "cache:") e tokens de escrita (prefixo "escrita:").
+		kv: env.OAUTH_KV,
 	});
 	return server;
 }

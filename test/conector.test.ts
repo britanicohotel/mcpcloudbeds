@@ -7,8 +7,26 @@ import { BudgetExceededError, CloudbedsClient, CloudbedsError, MISSING_KEY_MESSA
 import { withAllowlist } from "../src/auth/gate";
 import { isAllowed } from "../src/auth/utils";
 import { removerCartoes } from "../src/privacy";
-import { registerTools } from "../src/tools/register";
+import { CATALOGO, resolverEndpoint } from "../src/cloudbeds/catalogo";
+import { registerTools, type ToolContext } from "../src/tools/register";
 import { fakeCloudbeds, PLANTED_CARD, PLANTED_PII, res } from "./fake-cloudbeds";
+
+/** Ferramentas expostas. Ferramenta nova precisa entrar aqui e em VALID_ARGS. */
+const FERRAMENTAS = [
+	"cloudbeds_catalogo",
+	"cloudbeds_desempenho_periodo",
+	"cloudbeds_detalhe_reserva",
+	"cloudbeds_disponibilidade_venda",
+	"cloudbeds_insights_consulta",
+	"cloudbeds_insights_status",
+	"cloudbeds_ler",
+	"cloudbeds_listar_reservas",
+	"cloudbeds_movimento_do_dia",
+	"cloudbeds_origens",
+	"cloudbeds_pace",
+	"cloudbeds_tarifas_disponibilidade",
+	"cloudbeds_visao_geral_hotel",
+];
 
 const ENV = {
 	HOTEL_TIMEZONE: "America/Sao_Paulo",
@@ -36,10 +54,44 @@ const PACE = [
 	res("L4", "2026-01-20", 1, 300, { status: "no_show", dateCreated: "2025-10-10 10:00:00" }),
 ];
 
-async function connect(reservations = JULY_2026, makeClient?: (fake: ReturnType<typeof fakeCloudbeds>) => CloudbedsClient) {
+/** KV em memória (cache e tokens de escrita), com o mesmo contrato usado do KVNamespace. */
+export function kvFalso() {
+	const dados = new Map<string, { valor: string; expira: number | null }>();
+	let agora = Date.now();
+	const kv = {
+		async get(k: string) {
+			const e = dados.get(k);
+			if (!e) return null;
+			if (e.expira !== null && agora >= e.expira) {
+				dados.delete(k);
+				return null;
+			}
+			return e.valor;
+		},
+		async put(k: string, valor: string, op?: { expirationTtl?: number }) {
+			dados.set(k, { valor, expira: op?.expirationTtl ? agora + op.expirationTtl * 1000 : null });
+		},
+		async delete(k: string) {
+			dados.delete(k);
+		},
+	};
+	return { kv: kv as unknown as KVNamespace, dados, avancar: (ms: number) => (agora += ms) };
+}
+
+async function connect(
+	reservations = JULY_2026,
+	makeClient?: (fake: ReturnType<typeof fakeCloudbeds>) => CloudbedsClient,
+	extra: Partial<ToolContext> = {},
+) {
 	const fake = fakeCloudbeds(reservations);
 	const server = new McpServer({ name: "teste", version: "0" });
-	registerTools(server, { env: ENV, makeClient: makeClient ? () => makeClient(fake) : fake.makeClient });
+	const memoria = kvFalso();
+	registerTools(server, {
+		env: ENV,
+		makeClient: makeClient ? () => makeClient(fake) : fake.makeClient,
+		kv: memoria.kv,
+		...extra,
+	});
 	const [a, b] = InMemoryTransport.createLinkedPair();
 	await server.connect(a);
 	const client = new Client({ name: "teste", version: "0" });
@@ -210,23 +262,16 @@ describe("privacidade (decisão 1: dados de hóspede completos, cartão nunca)",
 });
 
 describe("servidor MCP", () => {
-	it("expõe as ferramentas, todas marcadas como somente leitura", async () => {
+	it("expõe as ferramentas; só a de escrita não é somente leitura", async () => {
 		const { client } = await connect();
 		const { tools } = await client.listTools();
-		expect(tools.map((t) => t.name).sort()).toEqual([
-			"cloudbeds_desempenho_periodo",
-			"cloudbeds_detalhe_reserva",
-			"cloudbeds_disponibilidade_venda",
-			"cloudbeds_insights_consulta",
-			"cloudbeds_insights_status",
-			"cloudbeds_listar_reservas",
-			"cloudbeds_movimento_do_dia",
-			"cloudbeds_origens",
-			"cloudbeds_pace",
-			"cloudbeds_tarifas_disponibilidade",
-			"cloudbeds_visao_geral_hotel",
-		]);
-		for (const t of tools) expect(t.annotations?.readOnlyHint, t.name).toBe(true);
+		expect(tools.map((t) => t.name).sort()).toEqual(FERRAMENTAS);
+		for (const t of tools) {
+			if (t.name === "cloudbeds_escrever") {
+				expect(t.annotations?.readOnlyHint, t.name).toBe(false);
+				expect(t.annotations?.destructiveHint, t.name).toBe(true);
+			} else expect(t.annotations?.readOnlyHint, t.name).toBe(true);
+		}
 	});
 
 	it("desempenho de julho com o ano anterior", async () => {
@@ -344,7 +389,11 @@ describe("sem a chave da Cloudbeds", () => {
 		cloudbeds_pace: { inicio: "2027-01-10", fim: "2027-01-20" },
 		cloudbeds_tarifas_disponibilidade: { inicio: "2026-12-01", fim: "2026-12-03" },
 		cloudbeds_visao_geral_hotel: {},
+		cloudbeds_ler: { endpoint: "getHotels" },
+		cloudbeds_catalogo: { busca: "reservation" },
 	};
+	// Ferramentas que não falam com a Cloudbeds: funcionam sem chave.
+	const SEM_CLOUDBEDS = new Set(["cloudbeds_catalogo"]);
 
 	// undefined é como o segredo ausente chega no Worker; vazio e espaços também contam.
 	for (const [rotulo, chave] of [["ausente", undefined], ["vazia", ""], ["só espaços", "   "]] as const) {
@@ -356,10 +405,97 @@ describe("sem a chave da Cloudbeds", () => {
 			expect(tools.map((t) => t.name).sort()).toEqual(Object.keys(VALID_ARGS).sort());
 			for (const t of tools) {
 				const out = await call(t.name, VALID_ARGS[t.name]);
+				if (SEM_CLOUDBEDS.has(t.name)) {
+					expect(out.isError, t.name).toBe(false);
+					continue;
+				}
 				expect(out.isError, t.name).toBe(true);
 				expect(out.text, t.name).toContain(MISSING_KEY_MESSAGE);
 			}
 			expect(fake.calls).toHaveLength(0);
 		});
 	}
+});
+
+describe("catálogo e leitura genérica (E3)", () => {
+	it("catálogo: toda entrada cita a documentação e as faixas batem com a regra 1", () => {
+		expect(CATALOGO.total).toBe(CATALOGO.entradas.length);
+		for (const e of CATALOGO.entradas) expect(e.doc, e.id).toMatch(/^https:\/\/developers\.cloudbeds\.com\/reference\//);
+		const faixa = (ref: string, metodo?: string) => {
+			const r = resolverEndpoint(ref, metodo);
+			if ("erro" in r) throw new Error(r.erro);
+			return r.entrada.faixa;
+		};
+		for (const id of ["postReservationNote", "putReservationNote", "postHousekeepingStatus", "patchRate", "postRoomAssign", "putReservation"]) expect(faixa(id), id).toBe("escrita");
+		for (const id of ["getReservations", "getReservation", "getHotels", "getRoomBlocks"]) expect(faixa(id), id).toBe("leitura");
+		expect(faixa("/accounting/v1.0/transactions", "POST")).toBe("leitura"); // busca, só lê
+		// Bloqueados: financeiro, exclusões, cartões, credenciais/webhooks, fechaduras, anonimização, upload.
+		for (const id of ["postPayment", "postVoidItem", "postAdjustment", "postCharge", "putItemToInventory", "postNewHouseAccount", "deleteReservationNote", "deleteRoomBlock", "postCreditCard", "postWebhook", "access_token", "DoorLockKeyController::index", "postFile"])
+			expect(faixa(id), id).toBe("bloqueada");
+		expect(faixa("/guest-profiles/v1/profiles/123/anonymize")).toBe("bloqueada");
+	});
+
+	it("cloudbeds_catalogo procura por palavras e detalha uma entrada", async () => {
+		const { call, fake } = await connect();
+		const busca = await call("cloudbeds_catalogo", { busca: "reservation note" });
+		expect(busca.isError, busca.text).toBe(false);
+		expect(busca.json().entradas.map((e: { id: string }) => e.id)).toContain("postReservationNote");
+		const det = await call("cloudbeds_catalogo", { detalhe: "postReservationNote" });
+		expect(det.json()).toMatchObject({ id: "postReservationNote", faixa: "escrita", escopos: ["write:reservation"] });
+		expect(fake.calls).toHaveLength(0);
+	});
+
+	it("cloudbeds_ler executa uma leitura do catálogo, com propertyID", async () => {
+		const { call, fake } = await connect();
+		const out = await call("cloudbeds_ler", { endpoint: "getHotels" });
+		expect(out.isError, out.text).toBe(false);
+		expect(out.json().resposta.data[0].propertyTimezone).toBe("America/Sao_Paulo");
+		expect(fake.calls[0]!.url.pathname).toBe("/api/v1.3/getHotels");
+		expect(fake.calls[0]!.url.searchParams.get("propertyID")).toBe("7830");
+	});
+
+	it("cloudbeds_ler recusa fora do catálogo, escrita e bloqueado, sem chamar a Cloudbeds", async () => {
+		const { call, fake } = await connect();
+		const fora = await call("cloudbeds_ler", { endpoint: "/api/v1.3/getSegredos" });
+		expect(fora.isError).toBe(true);
+		expect(fora.text).toContain("não está no catálogo");
+		const escrita = await call("cloudbeds_ler", { endpoint: "postReservationNote" });
+		expect(escrita.isError).toBe(true);
+		expect(escrita.text).toContain("cloudbeds_escrever");
+		const bloqueado = await call("cloudbeds_ler", { endpoint: "DoorLockKeyController::index" });
+		expect(bloqueado.isError).toBe(true);
+		expect(bloqueado.text).toContain("BLOQUEADO");
+		expect(fake.calls).toHaveLength(0);
+	});
+
+	it("cloudbeds_ler guarda cadastros no cache (segunda chamada não vai à Cloudbeds)", async () => {
+		const { call, fake } = await connect();
+		const a = await call("cloudbeds_ler", { endpoint: "getRooms" });
+		const b = await call("cloudbeds_ler", { endpoint: "getRooms" });
+		expect(a.json().cache).toBe("miss");
+		expect(b.json().cache).toBe("hit");
+		expect(b.json().resposta).toEqual(a.json().resposta);
+		expect(fake.calls).toHaveLength(1);
+		const c = await call("cloudbeds_ler", { endpoint: "getRooms", ignorar_cache: true });
+		expect(c.json().cache).toBe("miss");
+		expect(fake.calls).toHaveLength(2);
+	});
+
+	it("cloudbeds_ler pagina a API clássica até o pedido", async () => {
+		const { call, fake } = await connect();
+		const out = await call("cloudbeds_ler", { endpoint: "getHousekeepers", paginas: 3, ignorar_cache: true });
+		expect(out.isError, out.text).toBe(false);
+		expect(out.json().resposta.data).toHaveLength(150);
+		expect(out.json().paginas_lidas).toBe(2);
+		expect(fake.calls).toHaveLength(2);
+	});
+
+	it("resposta genérica com dado de cartão: a camada global tira tudo", async () => {
+		const { call } = await connect();
+		const out = await call("cloudbeds_ler", { endpoint: "getGuest", parametros: { guestID: "555" } });
+		expect(out.isError, out.text).toBe(false);
+		for (const [campo, valor] of Object.entries(PLANTED_CARD)) expect(out.text, `vazou cartão: ${campo}`).not.toContain(valor);
+		expect(out.text).not.toContain("creditCards");
+		expect(out.text).toContain(PLANTED_PII.email); // dado pessoal continua saindo
+	});
 });

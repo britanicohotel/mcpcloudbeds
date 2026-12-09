@@ -208,6 +208,27 @@ export function fakeCloudbeds(reservations: ReservationWithRates[]) {
 			}
 			case "/api/v1.3/getReservation":
 				return json({ success: false, message: "Reservation not found" });
+			case "/api/v1.3/getGuest":
+				// Resposta genérica com dado de cartão plantado: prova a camada global
+				// (removerCartoes em toda saída), sem passar por sanitizeReservation.
+				return json({
+					success: true,
+					data: {
+						guestID: "555",
+						firstName: "Joana",
+						email: PLANTED_PII.email,
+						creditCards: [{ cardNumber: PLANTED_CARD.cardNumber, expirationMonth: PLANTED_CARD.expiry }],
+						notes: `cliente pediu para guardar ${PLANTED_CARD.inText}`,
+					},
+				});
+			case "/api/v1.3/getHousekeepers": {
+				const total = 150;
+				const page = Number(q.get("pageNumber") ?? 1);
+				const size = Number(q.get("pageSize") ?? 20);
+				const all = Array.from({ length: total }, (_, i) => ({ housekeeperID: String(i + 1), name: `Camareira ${i + 1}` }));
+				const data = all.slice((page - 1) * size, page * size);
+				return json({ success: true, data, count: data.length, total });
+			}
 			case "/datainsights/v1.1/health":
 				// SUPOSIÇÃO: ver ESTADO.md — hotel sem Insights responde 401. (O hotel real tem
 				// Insights e responde 200; o caso "sem Insights" não foi observado.)

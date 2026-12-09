@@ -47,7 +47,30 @@ Atualizado no mesmo commit de cada fase.
     listagem também `includeCustomFields`;
   - os testes de privacidade foram reescritos: o dado pessoal plantado TEM de
     sair, e cartão nunca, inclusive dentro de texto;
-  - 4 provas por sabotagem. Antes disso, a Fase 5 tinha sido antecipada: verificação e
+  - 4 provas por sabotagem.
+- **E3** feita: catálogo gerado da documentação, `cloudbeds_catalogo` e
+  `cloudbeds_ler`.
+  - **Catálogo:** 653 endpoints de 9 APIs (clássica, v2, contabilidade,
+    Insights, perfil de grupo, perfil de hóspede, etiquetas, fiscal e POS).
+    São 300 de leitura, 114 de escrita e 239 bloqueados. Ficaram de fora a API
+    de parceiro OTA e as de pagamento/tokenização.
+  - **Revisão à mão** das listas, em 09/12, com correções no gerador:
+    - `postVoidItem`, `putItemToInventory` e as contas da casa passaram a
+      bloqueados;
+    - uploads (`postFile` e documentos) passaram a bloqueados, porque o
+      conector não manda arquivo;
+    - os "cards" de painel do Insights deixaram de ser tratados como cartão;
+    - `{sectionKey}` deixou de contar como fechadura;
+    - desarquivar e restaurar ficaram liberados;
+    - todos os POST fiscais ficaram bloqueados (uma "prévia" diz que cria
+      documento).
+  - **Leitura genérica:** cache de cadastros de 6 h no KV (prefixo `cache:`);
+    paginação da clássica e do `nextPageToken` da contabilidade; Bearer nas
+    APIs novas e `x-api-key` em todas.
+  - **Testes:** 7 novos, 5 provas por sabotagem, inclusive a camada global de
+    cartão numa resposta genérica.
+  - **Não verificado contra a Cloudbeds real:** as APIs novas (v2, perfis,
+    etiquetas) pela leitura genérica, e se o Bearer é aceito nelas. Antes disso, a Fase 5 tinha sido antecipada: verificação e
 correções em 24/11/2026, descritas em "Verificação com a chave real" e
 "Correções de 24/11/2026".
 
