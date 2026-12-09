@@ -123,14 +123,17 @@ Para resolver:
 - **Lição:** a documentação diz que `guestEmail` e `paymentMethod` são
   opcionais. Mandei os dois para não arriscar uma tentativa; não foi testado
   sem eles.
-- **Lacuna:** em criações, o conector não relê o que criou. `estado_depois`
-  fica "sem leitura correspondente" porque o pedido não tem `reservationID`.
-  Melhoria: usar o ID da resposta para reler.
-- **Lacuna na auditoria:** o filtro de dado pessoal (`PII` em `escrita.ts`, com
-  `.*email.*`) apaga também as opções `sendEmailConfirmation` e
-  `sendStatusChangeEmail`. Elas foram **enviadas** à Cloudbeds (aparecem em
-  `vai_enviar`), mas não ficam registradas no D1. Melhoria: não tratar como
-  dado pessoal os campos `send…Email`, que são só liga/desliga.
+- **Duas lacunas achadas no teste, corrigidas no mesmo dia:**
+  - **Releitura de criações:** o conector não relia o que criava, porque o
+    pedido não tem `reservationID`. Agora `leituraDoCriado` usa o
+    `reservationID` ou o `guestID` da resposta.
+  - **Auditoria:** o filtro de dado pessoal (`.*email.*`) apagava as opções
+    `sendEmailConfirmation` e `sendStatusChangeEmail`. Elas foram enviadas à
+    Cloudbeds, mas não ficavam no D1. Agora ficam quando o valor é
+    liga/desliga; com outro valor (ex.: um endereço), continuam fora.
+  - Ambas foram provadas por sabotagem (3 casos).
+  - As linhas 1 e 2 da auditoria, de antes da correção, continuam sem essas
+    opções.
 - **Ainda não verificado:** escritas JSON (APIs novas com Bearer), `putRate` e
   `patchRate`, e escrita de governança (o módulo não está ativo no hotel).
 - **Correção no mesmo dia (4ba7884):** o conector recusa campo de cartão em

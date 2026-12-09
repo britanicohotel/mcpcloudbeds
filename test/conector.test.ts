@@ -621,6 +621,38 @@ describe("escrita com prévia, confirmação e auditoria (E4)", () => {
 		expect(fake.calls).toHaveLength(0);
 	});
 
+	it("criação relê pelo ID devolvido e a auditoria guarda as opções de envio, sem dado do hóspede", async () => {
+		const { call, escritas, registros } = await preparar();
+		const pedido = {
+			endpoint: "postReservation",
+			corpo: {
+				startDate: "2027-03-23",
+				endDate: "2027-03-24",
+				guestFirstName: "TESTE",
+				guestLastName: "CONECTOR",
+				guestEmail: "teste.conector@example.com",
+				rooms: [{ roomTypeID: "179192", quantity: 1 }],
+				adults: [{ roomTypeID: "179192", quantity: 1 }],
+				sendEmailConfirmation: false,
+			},
+		};
+		const { confirmacao } = (await call("cloudbeds_escrever", pedido)).json();
+		const out = await call("cloudbeds_escrever", { endpoint: "postReservation", confirmacao });
+		expect(out.isError, out.text).toBe(false);
+		// Releitura da reserva criada, pelo reservationID da resposta.
+		const depois = out.json().estado_depois;
+		expect(depois.endpoint).toBe("getReservation");
+		expect(depois.parametros).toEqual({ reservationID: "8064609822414" });
+		expect(depois.resposta.data.status).toBe("not_confirmed");
+		// Arrays aninhados no estilo PHP.
+		expect(new URLSearchParams(escritas()[0]!.body).get("rooms[0][roomTypeID]")).toBe("179192");
+		// Auditoria: a opção de envio fica; nome e e-mail do hóspede, não.
+		const reg = JSON.stringify(registros[0]);
+		expect(registros[0]!.parametros).toContain('"sendEmailConfirmation":false');
+		expect(registros[0]!.depois).toContain("not_confirmed");
+		for (const pii of ["TESTE", "CONECTOR", "example.com"]) expect(reg).not.toContain(pii);
+	});
+
 	it("campo fora da documentação é recusado", async () => {
 		const { call, fake } = await preparar();
 		const out = await call("cloudbeds_escrever", { endpoint: "postReservationNote", corpo: { reservationID: "R1", textoLivre: "x" } });
@@ -653,8 +685,15 @@ describe("escrita com prévia, confirmação e auditoria (E4)", () => {
 			guestList: { 1: { guestEmail: "x@y" } },
 			reservationNote: "texto",
 			rooms: [{ roomName: "08 - KINGSTON", guestEmail: "x@y" }],
+			sendStatusChangeEmail: false,
+			sendEmailTo: "x@y",
 		})) as Record<string, unknown>;
-		expect(s).toEqual({ reservationID: "R1", reservationNote: { tamanho: 5, sha256: expect.stringMatching(/^[0-9a-f]{16}$/) }, rooms: [{ roomName: "08 - KINGSTON" }] });
+		expect(s).toEqual({
+			reservationID: "R1",
+			reservationNote: { tamanho: 5, sha256: expect.stringMatching(/^[0-9a-f]{16}$/) },
+			rooms: [{ roomName: "08 - KINGSTON" }],
+			sendStatusChangeEmail: false,
+		});
 	});
 });
 

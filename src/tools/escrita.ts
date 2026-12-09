@@ -54,6 +54,10 @@ const CAMPOS_FINANCEIROS = ["adjustPrice", "overrideRates"];
 const PII =
 	/^(.*email.*|.*phone.*|.*address.*|.*zip.*|.*birth.*|.*document.*|.*taxid.*|.*nationality.*|.*gender.*|guestlist|customfields|(guest|first|last|full|contact|holder)?name|guest(first|last)name)$/i;
 const TEXTO_LIVRE = /note|comment|reason|message|description/i;
+// sendEmailConfirmation, sendStatusChangeEmail...: casam com PII pelo "email", mas
+// com valor liga/desliga são opção do pedido, não dado de hóspede.
+const OPCAO_DE_ENVIO = /^send\w*email\w*$/i;
+const ligaDesliga = (x: unknown) => typeof x === "boolean" || (typeof x === "string" && /^(true|false|0|1)$/i.test(x));
 
 async function resumoCripto(texto: string): Promise<string> {
 	const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(texto));
@@ -69,7 +73,7 @@ export async function semDadosPessoais(v: unknown, chave = ""): Promise<unknown>
 	if (v && typeof v === "object") {
 		const out: Record<string, unknown> = {};
 		for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-			if (PII.test(k)) continue;
+			if (PII.test(k) && !(OPCAO_DE_ENVIO.test(k) && ligaDesliga(x))) continue;
 			out[k] = await semDadosPessoais(x, k);
 		}
 		return out;
@@ -126,6 +130,20 @@ export function leituraCorrespondente(e: EntradaCatalogo, p: Record<string, unkn
 	}
 	if (val("reservationID")) return { endpoint: "getReservation", parametros: { reservationID: val("reservationID") } };
 	if (val("guestID")) return { endpoint: "getGuest", parametros: { guestID: val("guestID") } };
+	return null;
+}
+
+/**
+ * Criações (ex.: postReservation) não trazem o ID no pedido: a releitura usa o
+ * reservationID ou guestID que a Cloudbeds devolveu, no topo ou em `data`.
+ */
+export function leituraDoCriado(resposta: unknown): Leitura {
+	if (!resposta || typeof resposta !== "object") return null;
+	const r = resposta as Record<string, unknown>;
+	const d = r.data && typeof r.data === "object" && !Array.isArray(r.data) ? { ...r, ...(r.data as Record<string, unknown>) } : r;
+	const id = (k: string) => (typeof d[k] === "string" || typeof d[k] === "number") && d[k] !== "" ? String(d[k]) : undefined;
+	if (id("reservationID")) return { endpoint: "getReservation", parametros: { reservationID: id("reservationID") } };
+	if (id("guestID")) return { endpoint: "getGuest", parametros: { guestID: id("guestID") } };
 	return null;
 }
 
@@ -308,7 +326,8 @@ export function registrarEscrever(server: McpServer, ctx: ToolContext): void {
 						throw err;
 					}
 					const requestId = client.lastRequestId;
-					const depois = client.callsRemaining > 0 ? await lerEstado(client, leitura) : { nota: "sem chamadas restantes para reler" };
+					const releitura = leitura ?? leituraDoCriado(resposta);
+					const depois = client.callsRemaining > 0 ? await lerEstado(client, releitura) : { nota: "sem chamadas restantes para reler" };
 					await ctx.auditoria.registrar({
 						...base,
 						parametros: parametrosAudit,

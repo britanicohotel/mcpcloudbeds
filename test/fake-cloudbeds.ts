@@ -93,6 +93,8 @@ export function fakeCloudbeds(reservations: ReservationWithRates[]) {
 	const calls: Call[] = [];
 	// Estado para as escritas: notas da reserva R1.
 	const notas: { reservationNoteID: string; reservationNote: string }[] = [{ reservationNoteID: "n1", reservationNote: "nota antiga" }];
+	// Reservas criadas por postReservation (formato da resposta real de 09/12/2026).
+	const criadas = new Map<string, Record<string, unknown>>();
 	const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input));
 		const headers = Object.fromEntries(Object.entries((init?.headers ?? {}) as Record<string, string>));
@@ -208,8 +210,26 @@ export function fakeCloudbeds(reservations: ReservationWithRates[]) {
 				];
 				return json({ success: true, data, count: 1, total: 1 });
 			}
-			case "/api/v1.3/getReservation":
-				return json({ success: false, message: "Reservation not found" });
+			case "/api/v1.3/getReservation": {
+				const r = criadas.get(q.get("reservationID") ?? "");
+				return r ? json({ success: true, data: r }) : json({ success: false, message: "Reservation not found" });
+			}
+			case "/api/v1.3/postReservation": {
+				const corpo = new URLSearchParams(String(init?.body ?? ""));
+				const reservationID = String(8064609822414 + criadas.size);
+				const r = {
+					reservationID,
+					status: "not_confirmed",
+					guestID: "196963181",
+					guestName: `${corpo.get("guestFirstName")} ${corpo.get("guestLastName")}`,
+					guestEmail: corpo.get("guestEmail"),
+					startDate: corpo.get("startDate"),
+					endDate: corpo.get("endDate"),
+					total: 319,
+				};
+				criadas.set(reservationID, r);
+				return json({ success: true, ...r, guestFirstName: corpo.get("guestFirstName"), guestLastName: corpo.get("guestLastName") });
+			}
 			case "/api/v1.3/getGuest":
 				// Resposta genérica com dado de cartão plantado: prova a camada global
 				// (removerCartoes em toda saída), sem passar por sanitizeReservation.
