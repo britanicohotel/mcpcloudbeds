@@ -106,7 +106,8 @@ export class CloudbedsClient {
 	constructor(private readonly cfg: CloudbedsConfig) {
 		// Segredo ausente chega como undefined no Worker; vazio ou só espaços também conta como ausente.
 		if (!cfg.apiKey?.trim()) throw new MissingApiKeyError();
-		this.apiKey = cfg.apiKey;
+		// Chave colada no painel pode trazer espaço, quebra de linha ou aspas nas pontas.
+		this.apiKey = cfg.apiKey.trim().replace(/^(["'])(.*)\1$/, "$2");
 		this.fetchImpl = cfg.fetchImpl ?? fetch.bind(globalThis);
 		this.sleep = cfg.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
 		this.budget = cfg.budget ?? DEFAULT_SUBREQUEST_BUDGET;

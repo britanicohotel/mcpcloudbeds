@@ -29,8 +29,12 @@ export function fail(err: unknown): ToolResult {
 			text +=
 				" — no Insights, isso é permissão do USUÁRIO dono da chave para ver relatórios, não escopo da chave. " +
 				"Peça para liberar a visualização de relatórios do Insights a esse usuário. Os relatórios-padrão (stock reports) funcionam sem ela.";
-		} else if (err.status === 401 || err.status === 403) {
-			text += " — confira se a chave da Cloudbeds tem o escopo deste endpoint.";
+		} else if (err.status === 401) {
+			text +=
+				" — a Cloudbeds NÃO reconheceu a chave (inválida, revogada, de outra conta ou colada com espaço/aspas). " +
+				"Não é falta de escopo: isso daria 403. Confira o segredo CLOUDBEDS_API_KEY no Worker.";
+		} else if (err.status === 403) {
+			text += " — a chave foi aceita, mas não tem o escopo deste endpoint.";
 		}
 	} else if (err instanceof BudgetExceededError || err instanceof MissingApiKeyError) {
 		text = err.message;

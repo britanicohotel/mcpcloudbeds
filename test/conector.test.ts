@@ -649,3 +649,14 @@ describe("escrita com prévia, confirmação e auditoria (E4)", () => {
 		expect(s).toEqual({ reservationID: "R1", reservationNote: { tamanho: 5, sha256: expect.stringMatching(/^[0-9a-f]{16}$/) }, rooms: [{ roomName: "08 - KINGSTON" }] });
 	});
 });
+
+describe("chave colada com sobra", () => {
+	it("espaço, quebra de linha e aspas nas pontas da chave são removidos antes de enviar", async () => {
+		const fake = fakeCloudbeds([]);
+		for (const colada of ["  cbat_TESTE\n", '"cbat_TESTE"', "'cbat_TESTE' "]) {
+			const c = new CloudbedsClient({ apiKey: colada, propertyId: "7830", fetchImpl: fake.fetchImpl, sleep: async () => {} });
+			await c.classic("getRooms");
+		}
+		expect(fake.calls.map((x) => x.headers["x-api-key"])).toEqual(["cbat_TESTE", "cbat_TESTE", "cbat_TESTE"]);
+	});
+});
