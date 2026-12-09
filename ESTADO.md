@@ -102,7 +102,17 @@ Para resolver:
   - Status `not_confirmed`, total R$ 319, nada pago.
   - A Cloudbeds atribuiu sozinha o quarto 8 - KINGSTON, 4 s depois de criar.
   - X-Request-ID 9dbfd9d7-2d4d-4955-aaac-6f55191274cf-26120918.
-  - **O dono cancela pela tela da Cloudbeds.**
+  - **Cancelada pelo conector às 18:47 UTC**, a pedido do dono ("Cancela pelo
+    conector", e depois "Pode cancelar", vendo a prévia).
+    - Envio: `putReservation` com `status: canceled` e
+      `sendStatusChangeEmail: false`. X-Request-ID
+      7b50f584-1804-4bff-8cd8-03433731a88d-26120918.
+    - Releitura: status `canceled`, total e saldo R$ 0, sem multa de
+      cancelamento. O quarto 8 - KINGSTON foi liberado (a reserva voltou a
+      "sem quarto").
+    - Auditoria: linha 2 de `escritas`, com "antes" (`not_confirmed`) e
+      "depois" (`canceled`), sem nome nem e-mail.
+    - Assim o caminho de alteração (`putReservation`) também está verificado.
 - **Verificado em produção:**
   - o escopo `write:reservation` da chave;
   - o corpo form-urlencoded com arrays aninhados no estilo PHP
@@ -116,6 +126,11 @@ Para resolver:
 - **Lacuna:** em criações, o conector não relê o que criou. `estado_depois`
   fica "sem leitura correspondente" porque o pedido não tem `reservationID`.
   Melhoria: usar o ID da resposta para reler.
+- **Lacuna na auditoria:** o filtro de dado pessoal (`PII` em `escrita.ts`, com
+  `.*email.*`) apaga também as opções `sendEmailConfirmation` e
+  `sendStatusChangeEmail`. Elas foram **enviadas** à Cloudbeds (aparecem em
+  `vai_enviar`), mas não ficam registradas no D1. Melhoria: não tratar como
+  dado pessoal os campos `send…Email`, que são só liga/desliga.
 - **Ainda não verificado:** escritas JSON (APIs novas com Bearer), `putRate` e
   `patchRate`, e escrita de governança (o módulo não está ativo no hotel).
 - **Correção no mesmo dia (4ba7884):** o conector recusa campo de cartão em
