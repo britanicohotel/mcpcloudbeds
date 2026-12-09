@@ -17,7 +17,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { montarChamada, resolverEndpoint, type EntradaCatalogo } from "../cloudbeds/catalogo";
 import type { CloudbedsClient } from "../cloudbeds/client";
-import { removerCartoes } from "../privacy";
+import { isCardKey, removerCartoes } from "../privacy";
 import type { ToolContext } from "./register";
 import { run } from "./resultado";
 
@@ -181,6 +181,18 @@ function novoToken(): string {
 	return [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
+/** Nomes de campo de cartão em qualquer nível do corpo. */
+function camposDeCartao(v: unknown, achados: string[] = []): string[] {
+	if (Array.isArray(v)) v.forEach((x) => camposDeCartao(x, achados));
+	else if (v && typeof v === "object") {
+		for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+			if (isCardKey(k)) achados.push(k);
+			camposDeCartao(x, achados);
+		}
+	}
+	return achados;
+}
+
 /** Valida o pedido contra a documentação e as guardas financeiras. Lança erro explicativo. */
 export function validarPedido(e: EntradaCatalogo, parametros: Record<string, unknown>, corpo: Record<string, unknown>): void {
 	const doCaminho = new Set([...e.caminho.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]!));
@@ -198,6 +210,9 @@ export function validarPedido(e: EntradaCatalogo, parametros: Record<string, unk
 		const faltando = campos.filter((c) => c.obrigatorio && c.nome !== "propertyID" && (corpo[c.nome] === undefined || corpo[c.nome] === ""));
 		if (faltando.length) throw new Error(`faltam campos obrigatórios em ${e.id}: ${faltando.map((c) => c.nome).join(", ")}`);
 	}
+	// Cartão nunca entra pelo conector, nem em escrita liberada (ex.: cardToken em postReservation).
+	const deCartao = camposDeCartao(corpo);
+	if (deCartao.length) throw new Error(`campos de cartão não são aceitos (${deCartao.join(", ")}): cartões ficam BLOQUEADOS (decisão 1).`);
 	for (const f of CAMPOS_FINANCEIROS) {
 		const v = corpo[f];
 		if (v === true || v === "true" || v === 1 || v === "1") {

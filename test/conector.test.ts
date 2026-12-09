@@ -613,6 +613,14 @@ describe("escrita com prévia, confirmação e auditoria (E4)", () => {
 		expect(fake.calls).toHaveLength(0);
 	});
 
+	it("campo de cartão no corpo é recusado, mesmo em endpoint liberado", async () => {
+		const { call, fake } = await preparar();
+		const out = await call("cloudbeds_escrever", { endpoint: "postReservation", corpo: { startDate: "2027-03-16", endDate: "2027-03-17", cardToken: "tok_x" } });
+		expect(out.isError).toBe(true);
+		expect(out.text).toContain("campos de cartão");
+		expect(fake.calls).toHaveLength(0);
+	});
+
 	it("campo fora da documentação é recusado", async () => {
 		const { call, fake } = await preparar();
 		const out = await call("cloudbeds_escrever", { endpoint: "postReservationNote", corpo: { reservationID: "R1", textoLivre: "x" } });
