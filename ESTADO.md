@@ -61,6 +61,19 @@ Para resolver:
 - (b) se a chave estiver ativa no painel da Cloudbeds, conferir se foi criada
   como API Key (`cbat_`) e autorizada para a propriedade 7830.
 
+**Resultado de (a), 09/12 às 18:21 UTC:**
+
+- o dono colou a chave nova no `.dev.vars` (37 caracteres, `cbat_`, sem
+  espaço nem aspas). A chave anterior foi substituída lá;
+- direto daqui, sem Worker, ela deu **401 nas quatro formas documentadas**:
+  `x-api-key` e `Bearer`, em `api.cloudbeds.com/api/v1.3` e em
+  `hotels.cloudbeds.com/api/v1.2`;
+- conclusão: a Cloudbeds não reconhece a chave. O problema não está no código
+  nem na cópia para o Worker. Nada foi enviado ao Worker;
+- causas possíveis, pela documentação: chave regenerada ou apagada depois de
+  copiada; chave da organização sem a propriedade 7830 marcada; aprovação dos
+  escopos (login + approve) não concluída.
+
 - **E1** feita: regras e decisões (`b803138`).
 - **E2** feita: dados de hóspede completos e cartão nunca.
   - `removerCartoes` vale para toda saída e para as mensagens de erro;
