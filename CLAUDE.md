@@ -91,4 +91,6 @@ implantação no `README.md`.
 - `src/tools/resultado.ts` — formato de resposta; toda saída passa por `removerCartoes`
 - `src/privacy.ts` — dados de hóspede completos, cartão nunca
 - `scripts/` — gerador do catálogo e verificação contra a Cloudbeds real
+- `migrations/` — schema do D1 (`0001_escritas.sql`: auditoria das escritas);
+  aplicar com `npx wrangler d1 migrations apply cloudbeds_mcp --remote`
 - `test/` — testes com Cloudbeds simulada

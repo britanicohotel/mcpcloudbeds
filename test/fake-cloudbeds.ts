@@ -91,6 +91,8 @@ export function makeRooms() {
 
 export function fakeCloudbeds(reservations: ReservationWithRates[]) {
 	const calls: Call[] = [];
+	// Estado para as escritas: notas da reserva R1.
+	const notas: { reservationNoteID: string; reservationNote: string }[] = [{ reservationNoteID: "n1", reservationNote: "nota antiga" }];
 	const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input));
 		const headers = Object.fromEntries(Object.entries((init?.headers ?? {}) as Record<string, string>));
@@ -221,6 +223,16 @@ export function fakeCloudbeds(reservations: ReservationWithRates[]) {
 						notes: `cliente pediu para guardar ${PLANTED_CARD.inText}`,
 					},
 				});
+			case "/api/v1.3/getReservationNotes":
+				return json({ success: true, data: notas });
+			case "/api/v1.3/postReservationNote": {
+				const corpo = new URLSearchParams(String(init?.body ?? ""));
+				const id = `n${notas.length + 1}`;
+				notas.push({ reservationNoteID: id, reservationNote: corpo.get("reservationNote") ?? "" });
+				return json({ success: true, reservationNoteID: id });
+			}
+			case "/api/v1.3/postRoomAssign":
+				return json({ success: true, message: "Room assigned" });
 			case "/api/v1.3/getHousekeepers": {
 				const total = 150;
 				const page = Number(q.get("pageNumber") ?? 1);

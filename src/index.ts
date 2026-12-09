@@ -13,9 +13,11 @@
 import { env } from "cloudflare:workers";
 import OAuthProvider from "@cloudflare/workers-oauth-provider";
 import { McpServer } from "@modelcontextprotocol/server";
-import { createMcpHandler } from "agents/mcp/server";
+import { createMcpHandler, getMcpAuthContext } from "agents/mcp/server";
 import { withAllowlist } from "./auth/gate";
 import { GitHubHandler } from "./auth/github-handler";
+import type { Props } from "./auth/utils";
+import type { Auditoria } from "./tools/escrita";
 import { CloudbedsClient } from "./cloudbeds/client";
 import { registerTools } from "./tools/register";
 
@@ -26,6 +28,17 @@ const SERVER_INSTRUCTIONS = `Conector da Cloudbeds do Hotel Britânico (Gramado/
 - A receita é a de diárias registradas na Cloudbeds, sem consumos e sem a taxa de serviço de 10%.
 - Para qualquer outro dado da Cloudbeds: cloudbeds_catalogo acha o endpoint (palavras em inglês) e cloudbeds_ler executa a leitura.
 - Dados de hóspede vêm completos (contato, documento, endereço, nascimento). Dados de cartão nunca saem do conector.`;
+
+/** Auditoria das escritas no D1 (migrations/0001_escritas.sql). */
+const auditoriaD1: Auditoria = {
+	async registrar(r) {
+		await env.DB.prepare(
+			"INSERT INTO escritas (quando, login, endpoint, metodo, caminho, parametros, antes, depois, status, request_id, detalhe) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		)
+			.bind(r.quando, r.login, r.endpoint, r.metodo, r.caminho, r.parametros, r.antes, r.depois, r.status, r.request_id, r.detalhe)
+			.run();
+	},
+};
 
 function createServer() {
 	// Uma instância por requisição: o SDK v2 não aceita instância global reaproveitada.
@@ -39,6 +52,10 @@ function createServer() {
 			new CloudbedsClient({ apiKey: env.CLOUDBEDS_API_KEY, propertyId: env.CLOUDBEDS_PROPERTY_ID }),
 		// Cache de cadastros (prefixo "cache:") e tokens de escrita (prefixo "escrita:").
 		kv: env.OAUTH_KV,
+		// Dentro da ferramenta o contexto de autenticação existe (é montado pelo
+		// handler MCP); fora dele, não — por isso a allowlist usa ctx.props (gate.ts).
+		quemChama: () => (getMcpAuthContext()?.props as Props | undefined)?.login,
+		auditoria: auditoriaD1,
 	});
 	return server;
 }

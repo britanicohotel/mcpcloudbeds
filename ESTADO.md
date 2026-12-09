@@ -37,8 +37,10 @@ Atualizado no mesmo commit de cada fase.
 
 ## Onde parou
 
-**09/12/2026: etapas E1 a E4 em execução** (ver "Decisões do dono em
-09/12/2026").
+**09/12/2026: E1 a E4 feitas e publicadas. Parado antes da primeira escrita
+real em produção**, como combinado (ver "Decisões do dono em 09/12/2026"). O
+próximo passo é um teste controlado, uma alteração reversível escolhida pelo
+dono e feita com o ok dele na hora.
 
 - **E1** feita: regras e decisões (`b803138`).
 - **E2** feita: dados de hóspede completos e cartão nunca.
@@ -70,7 +72,36 @@ Atualizado no mesmo commit de cada fase.
   - **Testes:** 7 novos, 5 provas por sabotagem, inclusive a camada global de
     cartão numa resposta genérica.
   - **Não verificado contra a Cloudbeds real:** as APIs novas (v2, perfis,
-    etiquetas) pela leitura genérica, e se o Bearer é aceito nelas. Antes disso, a Fase 5 tinha sido antecipada: verificação e
+    etiquetas) pela leitura genérica, e se o Bearer é aceito nelas.
+- **E4** feita: `cloudbeds_escrever` com prévia, token e auditoria.
+  - **Prévia:**
+    - valida contra o catálogo e a documentação: faixa, campos do corpo e
+      parâmetros;
+    - recusa `adjustPrice`/`overrideRates` verdadeiros;
+    - lê o estado atual: notas, governança, tarifas, bloqueios, reserva ou
+      hóspede, conforme o endpoint;
+    - grava no KV (`escrita:<token>`) um token de 10 min preso ao login e à
+      impressão SHA-256 do pedido.
+  - **Execução:**
+    - confere login e dados e apaga o token antes de executar (uso único);
+    - exige auditoria disponível;
+    - executa (form-urlencoded na clássica, com propertyID; JSON nas demais);
+    - relê e registra no D1.
+  - **Auditoria:** tabela `escritas` (`migrations/0001_escritas.sql`, aplicada
+    no D1 remoto em 09/12), sem dado pessoal de hóspede. Texto livre vira
+    tamanho + SHA-256.
+  - **Login:** vem de `getMcpAuthContext()` dentro da ferramenta. Fora dela não
+    funciona (ver o bug de 24/11), por isso a allowlist usa `ctx.props`.
+  - **Testes:** 11 novos e 8 provas por sabotagem (uso único, login, dados da
+    prévia, faixa, ajuste financeiro, auditoria obrigatória, dado pessoal na
+    auditoria, validade). O teste de auditoria achou um defeito real: o padrão
+    de dado pessoal não pegava `guestEmail`. Corrigido.
+  - **A verificar na primeira escrita real** (parada combinada com o dono):
+    - se a chave nova tem os escopos de escrita;
+    - se o form-urlencoded é aceito;
+    - se `getMcpAuthContext()` traz o login dentro da ferramenta em produção;
+    - se a gravação no D1 funciona;
+    - o formato aninhado do `patchRate` (`rates[0][interval][...]`). Antes disso, a Fase 5 tinha sido antecipada: verificação e
 correções em 24/11/2026, descritas em "Verificação com a chave real" e
 "Correções de 24/11/2026".
 

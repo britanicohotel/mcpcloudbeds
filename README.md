@@ -1,15 +1,32 @@
 # cloudbeds-mcp — conector MCP da Cloudbeds do Hotel Britânico
 
 Servidor MCP remoto, hospedado no Cloudflare Workers (plano gratuito), que dá ao
-Claude acesso **somente leitura** à Cloudbeds do hotel: reservas, movimento do
-dia, tarifas e disponibilidade, desempenho do período comparado ao ano anterior,
-pace da carteira futura e, se o hotel tiver o produto, a Insights API.
+Claude leitura e escrita na Cloudbeds do hotel:
+
+- ferramentas dedicadas para reservas, movimento do dia, tarifas e
+  disponibilidade, desempenho comparado ao ano anterior, pace e Insights;
+- leitura de qualquer endpoint da documentação, pelo catálogo;
+- escrita com prévia e confirmação.
+
+Financeiro, exclusões, cartões, usuários e credenciais, fechaduras,
+anonimização e webhooks ficam bloqueados (CLAUDE.md, regra 1).
 
 ```
 Claude ──OAuth 2.1──▶ Worker (este repositório) ──x-api-key──▶ api.cloudbeds.com
                        │  login delegado ao GitHub, só logins da allowlist
-                       └─ KV: estado do OAuth
+                       ├─ KV: estado do OAuth, cache de cadastros, confirmações de escrita
+                       └─ D1: auditoria das escritas (tabela escritas)
 ```
+
+### Como uma escrita acontece pelo chat
+
+1. Você pede, por exemplo: "põe na reserva 123 a nota 'chega às 22h'".
+2. O Claude chama `cloudbeds_escrever` **sem** confirmação. Nada muda ainda: ele
+   mostra o que vai enviar e como está hoje na Cloudbeds.
+3. Você confirma, e o Claude chama de novo com o código da prévia. O código vale
+   10 minutos, uma vez, só para o seu login.
+4. O conector executa, relê, mostra o resultado e registra no D1 quem, quando,
+   o quê, antes e depois, sem dado pessoal de hóspede.
 
 ## Ferramentas
 
@@ -28,6 +45,7 @@ Claude ──OAuth 2.1──▶ Worker (este repositório) ──x-api-key──
 | `cloudbeds_insights_consulta` | ReportQuery direto na Insights API | 1 |
 | `cloudbeds_catalogo` | procura entre os endpoints da documentação (leitura, escrita, bloqueado) | 0 |
 | `cloudbeds_ler` | executa qualquer leitura do catálogo, com paginação e cache de cadastros | 1 + páginas |
+| `cloudbeds_escrever` | escrita da faixa liberada: prévia (lê o estado) → confirmação → executa, relê, audita | prévia 1; execução 2 |
 
 Definições das métricas (também vão na resposta de cada ferramenta):
 

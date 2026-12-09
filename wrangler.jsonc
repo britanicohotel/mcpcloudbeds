@@ -41,7 +41,9 @@
       "binding": "DB",
       "database_name": "cloudbeds_mcp",
       // Criado em 24/11/2026 com `npx wrangler d1 create cloudbeds_mcp`
-      "database_id": "b287bf5e-3206-4ab0-8694-f7073143729e"
+      "database_id": "b287bf5e-3206-4ab0-8694-f7073143729e",
+      // Migrações versionadas; aplicar com `npx wrangler d1 migrations apply cloudbeds_mcp --remote`
+      "migrations_dir": "migrations"
     }
   ],
   "observability": {

@@ -8,6 +8,7 @@ import { withAllowlist } from "../src/auth/gate";
 import { isAllowed } from "../src/auth/utils";
 import { removerCartoes } from "../src/privacy";
 import { CATALOGO, resolverEndpoint } from "../src/cloudbeds/catalogo";
+import { semDadosPessoais, type RegistroEscrita } from "../src/tools/escrita";
 import { registerTools, type ToolContext } from "../src/tools/register";
 import { fakeCloudbeds, PLANTED_CARD, PLANTED_PII, res } from "./fake-cloudbeds";
 
@@ -17,6 +18,7 @@ const FERRAMENTAS = [
 	"cloudbeds_desempenho_periodo",
 	"cloudbeds_detalhe_reserva",
 	"cloudbeds_disponibilidade_venda",
+	"cloudbeds_escrever",
 	"cloudbeds_insights_consulta",
 	"cloudbeds_insights_status",
 	"cloudbeds_ler",
@@ -101,7 +103,7 @@ async function connect(
 		const text = r.content[0]!.text;
 		return { text, isError: !!r.isError, json: () => JSON.parse(text) };
 	};
-	return { client, call, fake };
+	return { client, call, fake, memoria };
 }
 
 describe("datas", () => {
@@ -391,6 +393,7 @@ describe("sem a chave da Cloudbeds", () => {
 		cloudbeds_visao_geral_hotel: {},
 		cloudbeds_ler: { endpoint: "getHotels" },
 		cloudbeds_catalogo: { busca: "reservation" },
+		cloudbeds_escrever: { endpoint: "postReservationNote", corpo: { reservationID: "R1", reservationNote: "x" } },
 	};
 	// Ferramentas que não falam com a Cloudbeds: funcionam sem chave.
 	const SEM_CLOUDBEDS = new Set(["cloudbeds_catalogo"]);
@@ -497,5 +500,152 @@ describe("catálogo e leitura genérica (E3)", () => {
 		for (const [campo, valor] of Object.entries(PLANTED_CARD)) expect(out.text, `vazou cartão: ${campo}`).not.toContain(valor);
 		expect(out.text).not.toContain("creditCards");
 		expect(out.text).toContain(PLANTED_PII.email); // dado pessoal continua saindo
+	});
+});
+
+describe("escrita com prévia, confirmação e auditoria (E4)", () => {
+	const NOTA = "Hóspede pediu travesseiro extra";
+	const pedidoNota = { endpoint: "postReservationNote", corpo: { reservationID: "R1", reservationNote: NOTA } };
+
+	async function preparar(login = "britanicohotel") {
+		const registros: RegistroEscrita[] = [];
+		let quem = login;
+		const ctx = await connect(JULY_2026, undefined, {
+			quemChama: () => quem,
+			auditoria: { registrar: async (r) => void registros.push(r) },
+		});
+		const escritas = () => ctx.fake.calls.filter((c) => c.method !== "GET");
+		return { ...ctx, registros, escritas, trocarLogin: (l: string) => (quem = l) };
+	}
+
+	it("a prévia não altera nada: lê o estado atual e devolve a confirmação", async () => {
+		const { call, escritas } = await preparar();
+		const out = await call("cloudbeds_escrever", pedidoNota);
+		expect(out.isError, out.text).toBe(false);
+		const p = out.json();
+		expect(p.status).toMatch(/^PRÉVIA/);
+		expect(p.confirmacao).toMatch(/^[0-9a-f]{32}$/);
+		expect(p.estado_atual.endpoint).toBe("getReservationNotes");
+		expect(JSON.stringify(p.estado_atual)).toContain("nota antiga");
+		expect(escritas()).toHaveLength(0);
+	});
+
+	it("com a confirmação executa uma vez, relê e audita sem dado pessoal", async () => {
+		const { call, escritas, registros } = await preparar();
+		const { confirmacao } = (await call("cloudbeds_escrever", pedidoNota)).json();
+		const out = await call("cloudbeds_escrever", { endpoint: "postReservationNote", confirmacao });
+		expect(out.isError, out.text).toBe(false);
+		expect(out.json().status).toBe("EXECUTADO");
+		expect(JSON.stringify(out.json().estado_depois)).toContain(NOTA);
+		// Corpo em form-urlencoded, com propertyID.
+		expect(escritas()).toHaveLength(1);
+		const corpo = new URLSearchParams(escritas()[0]!.body);
+		expect(corpo.get("reservationNote")).toBe(NOTA);
+		expect(corpo.get("propertyID")).toBe("7830");
+		expect(escritas()[0]!.headers["content-type"]).toBe("application/x-www-form-urlencoded");
+		// Auditoria: quem, o quê, antes e depois; o texto da nota não entra.
+		expect(registros).toHaveLength(1);
+		expect(registros[0]).toMatchObject({ login: "britanicohotel", endpoint: "postReservationNote", status: "executado" });
+		expect(JSON.stringify(registros[0])).not.toContain(NOTA);
+		expect(registros[0]!.parametros).toContain("sha256");
+		expect(registros[0]!.antes).not.toBeNull();
+		// Uso único.
+		const de_novo = await call("cloudbeds_escrever", { endpoint: "postReservationNote", confirmacao });
+		expect(de_novo.isError).toBe(true);
+		expect(de_novo.text).toContain("inválida, já usada ou vencida");
+		expect(escritas()).toHaveLength(1);
+	});
+
+	it("confirmação vencida (mais de 10 minutos) é recusada", async () => {
+		const { call, escritas, memoria } = await preparar();
+		const { confirmacao } = (await call("cloudbeds_escrever", pedidoNota)).json();
+		memoria.avancar(10 * 60 * 1000 + 1);
+		const out = await call("cloudbeds_escrever", { endpoint: "postReservationNote", confirmacao });
+		expect(out.isError).toBe(true);
+		expect(escritas()).toHaveLength(0);
+	});
+
+	it("confirmação de outro login é recusada", async () => {
+		const { call, escritas, trocarLogin } = await preparar();
+		const { confirmacao } = (await call("cloudbeds_escrever", pedidoNota)).json();
+		trocarLogin("outra-conta");
+		const out = await call("cloudbeds_escrever", { endpoint: "postReservationNote", confirmacao });
+		expect(out.isError).toBe(true);
+		expect(out.text).toContain("outro login");
+		expect(escritas()).toHaveLength(0);
+	});
+
+	it("dados mudados entre a prévia e a execução são recusados", async () => {
+		const { call, escritas } = await preparar();
+		const { confirmacao } = (await call("cloudbeds_escrever", pedidoNota)).json();
+		const out = await call("cloudbeds_escrever", { ...pedidoNota, corpo: { reservationID: "R1", reservationNote: "outra coisa" }, confirmacao });
+		expect(out.isError).toBe(true);
+		expect(out.text).toContain("os dados mudaram");
+		expect(escritas()).toHaveLength(0);
+	});
+
+	it("bloqueados, leituras e fora do catálogo são recusados já na prévia", async () => {
+		const { call, fake } = await preparar();
+		const casos: [Record<string, unknown>, string][] = [
+			[{ endpoint: "postPayment", corpo: {} }, "BLOQUEADO"],
+			[{ endpoint: "postVoidItem", corpo: {} }, "BLOQUEADO"],
+			[{ endpoint: "deleteReservationNote", corpo: {} }, "BLOQUEADO"],
+			[{ endpoint: "postWebhook", corpo: {} }, "BLOQUEADO"],
+			[{ endpoint: "postCreditCard", corpo: {} }, "BLOQUEADO"],
+			[{ endpoint: "getReservations", corpo: {} }, "cloudbeds_ler"],
+			[{ endpoint: "/api/v1.3/postInventado", corpo: {} }, "não está no catálogo"],
+		];
+		for (const [args, msg] of casos) {
+			const out = await call("cloudbeds_escrever", args);
+			expect(out.isError, String(args.endpoint)).toBe(true);
+			expect(out.text, String(args.endpoint)).toContain(msg);
+		}
+		expect(fake.calls).toHaveLength(0);
+	});
+
+	it("troca de quarto com adjustPrice/overrideRates verdadeiro é recusada (ajuste financeiro)", async () => {
+		const { call, fake } = await preparar();
+		for (const campo of ["adjustPrice", "overrideRates"]) {
+			const out = await call("cloudbeds_escrever", { endpoint: "postRoomAssign", corpo: { reservationID: "R1", newRoomID: "8", [campo]: true } });
+			expect(out.isError, campo).toBe(true);
+			expect(out.text, campo).toContain("ajuste financeiro");
+		}
+		expect(fake.calls).toHaveLength(0);
+	});
+
+	it("campo fora da documentação é recusado", async () => {
+		const { call, fake } = await preparar();
+		const out = await call("cloudbeds_escrever", { endpoint: "postReservationNote", corpo: { reservationID: "R1", textoLivre: "x" } });
+		expect(out.isError).toBe(true);
+		expect(out.text).toContain("fora da documentação");
+		expect(fake.calls).toHaveLength(0);
+	});
+
+	it("sem auditoria disponível não executa", async () => {
+		const ctx = await connect(JULY_2026, undefined, { quemChama: () => "britanicohotel" });
+		const { confirmacao } = (await ctx.call("cloudbeds_escrever", pedidoNota)).json();
+		const out = await ctx.call("cloudbeds_escrever", { endpoint: "postReservationNote", confirmacao });
+		expect(out.isError).toBe(true);
+		expect(out.text).toContain("auditoria indisponível");
+		expect(ctx.fake.calls.filter((c) => c.method !== "GET")).toHaveLength(0);
+	});
+
+	it("sem login identificado não faz nem a prévia", async () => {
+		const ctx = await connect();
+		const out = await ctx.call("cloudbeds_escrever", pedidoNota);
+		expect(out.isError).toBe(true);
+		expect(out.text).toContain("login");
+		expect(ctx.fake.calls).toHaveLength(0);
+	});
+
+	it("semDadosPessoais tira dado de hóspede e resume texto livre", async () => {
+		const s = (await semDadosPessoais({
+			reservationID: "R1",
+			guestName: "Joana",
+			guestList: { 1: { guestEmail: "x@y" } },
+			reservationNote: "texto",
+			rooms: [{ roomName: "08 - KINGSTON", guestEmail: "x@y" }],
+		})) as Record<string, unknown>;
+		expect(s).toEqual({ reservationID: "R1", reservationNote: { tamanho: 5, sha256: expect.stringMatching(/^[0-9a-f]{16}$/) }, rooms: [{ roomName: "08 - KINGSTON" }] });
 	});
 });
