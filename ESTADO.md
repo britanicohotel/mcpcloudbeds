@@ -42,6 +42,25 @@ real em produção**, como combinado (ver "Decisões do dono em 09/12/2026"). O
 próximo passo é um teste controlado, uma alteração reversível escolhida pelo
 dono e feita com o ok dele na hora.
 
+**Bloqueio encontrado na conferência em produção (09/12, pelo Inspector):**
+
+- as 14 ferramentas aparecem;
+- `cloudbeds_ler` em `getHotels` voltou **HTTP 401 "UNAUTHORIZED"** com a
+  chave nova do Worker, trocada pelo painel às 17:16 UTC. Repetiu depois de o
+  cliente passar a limpar espaço e aspas da chave (commit `2d4a4a9`);
+- 401 é chave recusada, não escopo, que daria 403. Desde a troca, as leituras
+  do conector em produção falham;
+- a chave anterior, no `.dev.vars`, respondia 200 em 09/12;
+- a prévia de escrita não foi conferida, porque depende da chave.
+
+Para resolver:
+
+- (a) o dono cola a chave nova no `.dev.vars`; o script de verificação diz se
+  a Cloudbeds a aceita. Se aceitar, ela vai para o Worker por pipe, sem
+  aparecer em lugar nenhum;
+- (b) se a chave estiver ativa no painel da Cloudbeds, conferir se foi criada
+  como API Key (`cbat_`) e autorizada para a propriedade 7830.
+
 - **E1** feita: regras e decisões (`b803138`).
 - **E2** feita: dados de hóspede completos e cartão nunca.
   - `removerCartoes` vale para toda saída e para as mensagens de erro;
