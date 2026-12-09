@@ -92,6 +92,36 @@ Para resolver:
   escrita de governança provavelmente também não funciona.
 - **Falta:** o teste controlado de uma escrita real, com o ok do dono na hora.
 
+**Primeira escrita real (09/12, 18:42 UTC), com o ok do dono ("Pode criar"):**
+
+- **O que foi feito:** reserva de teste via `postReservation`. Prévia e
+  execução pelo Inspector, contra o Worker publicado.
+  - `reservationID` 8064609822414, hóspede "TESTE / CONECTOR CLAUDE -
+    CANCELAR", 23→24/03/2027, Superior, Walk-In (`s-2`).
+  - E-mail `example.com` e `sendEmailConfirmation: false`.
+  - Status `not_confirmed`, total R$ 319, nada pago.
+  - A Cloudbeds atribuiu sozinha o quarto 8 - KINGSTON, 4 s depois de criar.
+  - X-Request-ID 9dbfd9d7-2d4d-4955-aaac-6f55191274cf-26120918.
+  - **O dono cancela pela tela da Cloudbeds.**
+- **Verificado em produção:**
+  - o escopo `write:reservation` da chave;
+  - o corpo form-urlencoded com arrays aninhados no estilo PHP
+    (`rooms[0][roomTypeID]`), aceito pela API clássica;
+  - o token de uso único consumido;
+  - a auditoria gravada no D1 (linha 1 de `escritas`): login, endpoint,
+    status, request_id e corpo **sem** nome, sobrenome nem e-mail.
+- **Lição:** a documentação diz que `guestEmail` e `paymentMethod` são
+  opcionais. Mandei os dois para não arriscar uma tentativa; não foi testado
+  sem eles.
+- **Lacuna:** em criações, o conector não relê o que criou. `estado_depois`
+  fica "sem leitura correspondente" porque o pedido não tem `reservationID`.
+  Melhoria: usar o ID da resposta para reler.
+- **Ainda não verificado:** escritas JSON (APIs novas com Bearer), `putRate` e
+  `patchRate`, e escrita de governança (o módulo não está ativo no hotel).
+- **Correção no mesmo dia (4ba7884):** o conector recusa campo de cartão em
+  qualquer corpo de escrita (ex.: `cardToken` em `postReservation`). Provado
+  por sabotagem.
+
 - **E1** feita: regras e decisões (`b803138`).
 - **E2** feita: dados de hóspede completos e cartão nunca.
   - `removerCartoes` vale para toda saída e para as mensagens de erro;
