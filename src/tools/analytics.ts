@@ -11,6 +11,28 @@ import { DEFINITIONS, extractNights, groupBy, kpis, variation } from "../analyti
 /** Estadias mais longas que isto, que começam no período e terminam depois, ficam de fora. */
 export const MAX_LOS = 14;
 
+/** Cache no portão: período em aberto ou recente, 3 min; fechado há mais de 30 dias, 24 h. */
+export const CACHE_CURTO_S = 180;
+export const CACHE_LONGO_S = 24 * 3600;
+/** Cadastro de quartos (capacidade): 6 h, como o cache de cadastros do cloudbeds_ler. */
+export const CACHE_QUARTOS_S = 6 * 3600;
+
+export interface OpcoesCache {
+	/** Ignora o cache do portão (a resposta nova é gravada de novo). */
+	ignorarCache?: boolean;
+	/** Hoje em UTC (AAAA-MM-DD); injetável nos testes. */
+	hoje?: string;
+}
+
+/**
+ * Prazo de cache de um período pela última noite. Risco aceito no cache longo:
+ * uma correção tardia numa reserva antiga (tarifa, cancelamento) só aparece
+ * depois de 24 h, ou na hora com ignorar_cache.
+ */
+export function prazoDoCache(fim: string, hoje = new Date().toISOString().slice(0, 10)): number {
+	return diffDays(fim, hoje) > 30 ? CACHE_LONGO_S : CACHE_CURTO_S;
+}
+
 export type GroupKey = "source" | "roomType" | "date" | "month" | "weekday";
 
 export function validatePeriod(start: string, end: string, maxDays: number): number {
@@ -37,6 +59,7 @@ export async function fetchStays(
 	start: string,
 	end: string,
 	includeCanceled: boolean,
+	cache: OpcoesCache = {},
 ): Promise<{ reservations: ReservationWithRates[]; pages: number; total: number | null }> {
 	const { items, pages, total } = await paginate<ReservationWithRates>(
 		client,
@@ -47,6 +70,7 @@ export async function fetchStays(
 			excludeStatuses: includeCanceled ? undefined : "canceled",
 		},
 		Math.max(1, client.callsRemaining),
+		{ cacheTtlS: prazoDoCache(end, cache.hoje), ignorarCache: cache.ignorarCache },
 	);
 	if (total !== null && items.length < total) {
 		throw new Error(
@@ -56,9 +80,9 @@ export async function fetchStays(
 	return { reservations: items, pages, total };
 }
 
-export async function roomCount(client: CloudbedsClient, override?: number): Promise<number> {
+export async function roomCount(client: CloudbedsClient, override?: number, cache: OpcoesCache = {}): Promise<number> {
 	if (override && override > 0) return override;
-	const rooms = physicalRooms(await getRooms(client));
+	const rooms = physicalRooms(await getRooms(client, { cacheTtlS: CACHE_QUARTOS_S, ignorarCache: cache.ignorarCache }));
 	if (rooms.length === 0) throw new Error("getRooms não devolveu quartos físicos; informe `quartos` manualmente");
 	return rooms.length;
 }
@@ -73,12 +97,13 @@ export async function performance(
 		groupBy: GroupKey[];
 		rooms?: number;
 		maxDays: number;
+		cache?: OpcoesCache;
 	},
 ) {
 	const nightsInPeriod = validatePeriod(args.start, args.end, args.maxDays);
-	const rooms = await roomCount(client, args.rooms);
+	const rooms = await roomCount(client, args.rooms, args.cache);
 
-	const cur = await fetchStays(client, args.start, args.end, false);
+	const cur = await fetchStays(client, args.start, args.end, false, args.cache);
 	const curNights = extractNights(cur.reservations, { start: args.start, end: args.end });
 	const atual = {
 		periodo: { inicio: args.start, fim: args.end, noites: nightsInPeriod },
@@ -95,7 +120,7 @@ export async function performance(
 		const lyStart = shiftLastYear(args.start, args.mode);
 		const lyEnd = shiftLastYear(args.end, args.mode);
 		const lyNightsInPeriod = diffDays(lyStart, lyEnd) + 1;
-		const ly = await fetchStays(client, lyStart, lyEnd, false);
+		const ly = await fetchStays(client, lyStart, lyEnd, false, args.cache);
 		const lyNights = extractNights(ly.reservations, { start: lyStart, end: lyEnd });
 		const lyKpis = kpis(lyNights.nights, rooms, lyNightsInPeriod);
 		anoAnterior = {
@@ -120,18 +145,28 @@ export async function performance(
 			`Estadias com mais de ${MAX_LOS} noites além do fim do período podem ficar de fora.`,
 			"Reservas canceladas e no-show não entram.",
 		],
-		chamadas_cloudbeds: client.callsUsed,
+		// Requisições que de fato saíram (sem as respondidas pelo cache do portão).
+		chamadas_cloudbeds: client.diagnostico.chamadas_cloudbeds,
 	};
 }
 
 export async function pace(
 	client: CloudbedsClient,
-	args: { start: string; end: string; asOf: number; mode: ComparisonMode; rooms?: number; maxDays: number; groupBy: GroupKey[] },
+	args: {
+		start: string;
+		end: string;
+		asOf: number;
+		mode: ComparisonMode;
+		rooms?: number;
+		maxDays: number;
+		groupBy: GroupKey[];
+		cache?: OpcoesCache;
+	},
 ) {
 	const nightsInPeriod = validatePeriod(args.start, args.end, args.maxDays);
-	const rooms = await roomCount(client, args.rooms);
+	const rooms = await roomCount(client, args.rooms, args.cache);
 
-	const cur = await fetchStays(client, args.start, args.end, true);
+	const cur = await fetchStays(client, args.start, args.end, true, args.cache);
 	const curNights = extractNights(cur.reservations, { start: args.start, end: args.end, asOf: args.asOf });
 
 	const lyStart = shiftLastYear(args.start, args.mode);
@@ -143,7 +178,7 @@ export async function pace(
 		return d.getTime();
 	})();
 
-	const ly = await fetchStays(client, lyStart, lyEnd, true);
+	const ly = await fetchStays(client, lyStart, lyEnd, true, args.cache);
 	const lyAtDate = extractNights(ly.reservations, { start: lyStart, end: lyEnd, asOf: lyAsOf });
 	const lyFinal = extractNights(ly.reservations, { start: lyStart, end: lyEnd });
 
@@ -178,6 +213,7 @@ export async function pace(
 			"Os valores das diárias são os de hoje: alteração de tarifa, datas ou quartos feita depois da data base não é desfeita.",
 			"Para o pace oficial, compare com o relatório 'Pace - Variação ano a ano' da Cloudbeds.",
 		],
-		chamadas_cloudbeds: client.callsUsed,
+		// Requisições que de fato saíram (sem as respondidas pelo cache do portão).
+		chamadas_cloudbeds: client.diagnostico.chamadas_cloudbeds,
 	};
 }

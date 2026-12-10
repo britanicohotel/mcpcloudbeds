@@ -9,6 +9,8 @@
  *   3. apiHandler confere a allowlist de novo a cada chamada — tirar alguém da
  *      lista corta o acesso na hora, sem esperar o token expirar.
  *   4. Ferramentas: dados de hóspede completos e cartão nunca (src/privacy.ts).
+ *   5. Toda chamada à Cloudbeds passa pelo portão único (Durable Object
+ *      PortaoCloudbeds): taxa, concorrência, 429, disjuntor, deduplicação e cache.
  */
 import { env } from "cloudflare:workers";
 import OAuthProvider from "@cloudflare/workers-oauth-provider";
@@ -18,8 +20,10 @@ import { withAllowlist } from "./auth/gate";
 import { GitHubHandler } from "./auth/github-handler";
 import type { Props } from "./auth/utils";
 import type { Auditoria } from "./tools/escrita";
-import { CloudbedsClient } from "./cloudbeds/client";
+import { clienteDoAmbiente } from "./cloudbeds/fabrica";
 import { registerTools } from "./tools/register";
+
+export { PortaoCloudbeds } from "./cloudbeds/portao-do";
 
 const SERVER_INSTRUCTIONS = `Conector da Cloudbeds do Hotel Britânico (Gramado/RS, fuso America/Sao_Paulo, moeda BRL).
 - Comece por cloudbeds_visao_geral_hotel para saber a capacidade.
@@ -48,8 +52,7 @@ function createServer() {
 	);
 	registerTools(server, {
 		env,
-		makeClient: () =>
-			new CloudbedsClient({ apiKey: env.CLOUDBEDS_API_KEY, propertyId: env.CLOUDBEDS_PROPERTY_ID }),
+		makeClient: () => clienteDoAmbiente(env),
 		// Cache de cadastros (prefixo "cache:") e tokens de escrita (prefixo "escrita:").
 		kv: env.OAUTH_KV,
 		// Dentro da ferramenta o contexto de autenticação existe (é montado pelo

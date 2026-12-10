@@ -12,8 +12,9 @@ Financeiro, exclusões, cartões, usuários e credenciais, fechaduras,
 anonimização e webhooks ficam bloqueados (CLAUDE.md, regra 1).
 
 ```
-Claude ──OAuth 2.1──▶ Worker (este repositório) ──x-api-key──▶ api.cloudbeds.com
-                       │  login delegado ao GitHub, só logins da allowlist
+Claude ──OAuth 2.1──▶ Worker (este repositório) ──RPC──▶ Durable Object PortaoCloudbeds ──x-api-key──▶ api.cloudbeds.com
+                       │  login delegado ao GitHub,       (um só: 3 req/s, 2 simultâneas, pausa em 429,
+                       │  só logins da allowlist           disjuntor, deduplicação, cache no SQLite)
                        ├─ KV: estado do OAuth, cache de cadastros, confirmações de escrita
                        └─ D1: auditoria das escritas (tabela escritas)
 ```
@@ -47,6 +48,13 @@ Claude ──OAuth 2.1──▶ Worker (este repositório) ──x-api-key──
 | `cloudbeds_ler` | executa qualquer leitura do catálogo, com paginação e cache de cadastros | 1 + páginas |
 | `cloudbeds_escrever` | escrita da faixa liberada: prévia (lê o estado) → confirmação → executa, relê, audita | prévia 1; execução 2 |
 
+Toda resposta, de sucesso ou de erro, traz um segundo bloco
+`diagnostico_cloudbeds` com as requisições que chegaram à Cloudbeds, as que
+saíram do cache, as deduplicadas, a espera na fila em ms e os 429 recebidos.
+`cloudbeds_desempenho_periodo` e `cloudbeds_pace` reaproveitam leituras: período
+aberto ou recente fica 3 min em cache, período fechado há mais de 30 dias fica
+24 h, e o cadastro de quartos 6 h. `ignorar_cache: true` lê tudo de novo.
+
 Definições das métricas (também vão na resposta de cada ferramenta):
 
 - **Receita:** soma das diárias `detailedRoomRates` registradas na Cloudbeds, sem
@@ -65,9 +73,31 @@ Definições das métricas (também vão na resposta de cada ferramenta):
   aceitam no máximo `MAX_PERIOD_DAYS` (62) noites por chamada — para um ano, o
   Claude chama mês a mês. Se aparecer erro 1102 (CPU), o caminho é o plano Paid
   (US$ 5/mês, 30 s de CPU), sem mudar código.
-- **Cloudbeds**: 10 requisições/s; páginas de 100. O cliente espaça as chamadas
-  em 120 ms. A chave deste conector deve ser **separada** da do hub, para que um
-  não consuma o limite do outro e para poder ser revogada sozinha.
+- **Cloudbeds**: a especificação técnica fala em 10 req/s, o FAQ em 5 req/s por
+  propriedade, com risco de suspender a chave; páginas de 100. Em 09/12/2026,
+  ferramentas em paralelo levaram 429. Desde 10/12 toda chamada passa por um
+  portão único (Durable Object `PortaoCloudbeds`):
+  - no máximo **3 req/s** em qualquer janela de 1 s e **2 simultâneas**. Pelas
+    variáveis `CLOUDBEDS_RPS`, `CLOUDBEDS_BURST` e `CLOUDBEDS_MAX_CONCORRENCIA`
+    dá para mudar, mas nunca passa de 5 req/s;
+  - um 429 pausa **todas** as chamadas: pelo Retry-After, se vier, ou 1, 2 e
+    4 s com variação, com no máximo 3 novas tentativas;
+  - depois de 3 falhas seguidas (429 ou 5xx), a proteção abre por 60 s e as
+    ferramentas respondem "Cloudbeds em limite de taxa; tente novamente em N s"
+    sem chamar a Cloudbeds. O mesmo erro sai para quem esperaria mais de 20 s
+    na fila;
+  - leituras são repetidas em 429, 5xx e tempo esgotado (15 s). Escritas só em
+    429: nos outros casos voltam "RESULTADO INCERTO" com o estado atual, para
+    conferir antes de tentar de novo;
+  - leituras idênticas ao mesmo tempo viram uma requisição;
+  - cada 429 e cada abertura da proteção ficam no log do Worker, sem dado de
+    hóspede.
+
+  A chave deste conector deve ser **separada** da do hub, para poder ser
+  revogada sozinha. Se o limite da Cloudbeds for por propriedade, as duas
+  dividem os 5 req/s: o portão só controla o que passa por ele. Os scripts
+  locais também usam a chave por fora do portão, e por isso chamam em série,
+  com 340 ms de intervalo.
 - **Dados pessoais**: os dados de hóspede saem completos. Dados de cartão nunca
   saem, por nenhuma ferramenta (`src/privacy.ts`, `removerCartoes`).
 

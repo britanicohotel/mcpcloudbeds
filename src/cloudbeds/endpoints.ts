@@ -14,7 +14,7 @@
  *                     para ver relatórios no Insights (sem ela: 403 "User does not
  *                     have permission to VIEW report"). Stock reports funcionam sem ela.
  */
-import type { CloudbedsClient } from "./client";
+import type { CloudbedsClient, OpcoesChamada } from "./client";
 
 export const PAGE_SIZE_MAX = 100;
 
@@ -86,16 +86,22 @@ export async function paginate<T>(
 	method: string,
 	query: Record<string, string | number | boolean | undefined>,
 	maxPages = 30,
+	opcoes: OpcoesChamada = {},
 ): Promise<{ items: T[]; total: number | null; pages: number }> {
 	const items: T[] = [];
 	let total: number | null = null;
 	let page = 1;
+	// Páginas do cache só valem se a primeira também veio de lá: as demais foram
+	// gravadas logo depois dela, na mesma leitura. Se a primeira foi lida agora,
+	// as outras também são, para não misturar páginas de momentos diferentes.
+	let ignorarCache = opcoes.ignorarCache;
 	for (; page <= maxPages; page++) {
-		const res = await client.classic<ClassicList<T>>(method, {
-			...query,
-			pageNumber: page,
-			pageSize: PAGE_SIZE_MAX,
-		});
+		const res = await client.classic<ClassicList<T>>(
+			method,
+			{ ...query, pageNumber: page, pageSize: PAGE_SIZE_MAX },
+			{ ...opcoes, ignorarCache },
+		);
+		if (page === 1 && !client.ultimaDoCache) ignorarCache = true;
 		const data = Array.isArray(res.data) ? res.data : [];
 		items.push(...data);
 		if (typeof res.total === "number") total = res.total;
@@ -148,10 +154,11 @@ export interface RoomRecord {
  * A documentação não diz se a paginação (padrão 20) se aplica a propriedades
  * ou a quartos — pedimos 100 e achatamos; conferir com o hotel real (21 quartos).
  */
-export async function getRooms(client: CloudbedsClient): Promise<RoomRecord[]> {
+export async function getRooms(client: CloudbedsClient, opcoes: OpcoesChamada = {}): Promise<RoomRecord[]> {
 	const res = await client.classic<ClassicList<{ propertyID: string; rooms?: RoomRecord[] }>>(
 		"getRooms",
 		{ pageSize: PAGE_SIZE_MAX },
+		opcoes,
 	);
 	const out: RoomRecord[] = [];
 	for (const p of res.data ?? []) out.push(...(p.rooms ?? []));
@@ -217,5 +224,6 @@ export function insightsStockReports(client: CloudbedsClient) {
 }
 
 export function insightsQuery(client: CloudbedsClient, body: unknown, mode: "Preview" | "Run") {
-	return client.rest("POST", "/datainsights/v1.1/reports/query/data", { mode, format: "raw" }, body);
+	// POST de consulta: é leitura (pode ser repetida em 429/5xx).
+	return client.rest("POST", "/datainsights/v1.1/reports/query/data", { mode, format: "raw" }, body, { tipo: "leitura" });
 }

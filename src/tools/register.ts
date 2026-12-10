@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { CloudbedsClient } from "../cloudbeds/client";
 import { registerGenericTools } from "./generico";
-import { run } from "./resultado";
+import { rodar } from "./resultado";
 import {
 	currencyCode,
 	flattenSources,
@@ -39,6 +39,12 @@ export interface ToolContext {
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use AAAA-MM-DD");
 const STATUSES = ["not_confirmed", "confirmed", "canceled", "checked_in", "checked_out", "no_show"] as const;
 const groupKeys = z.enum(["source", "roomType", "month", "weekday", "date"]);
+const IGNORAR_CACHE = z
+	.boolean()
+	.default(false)
+	.describe(
+		"lê tudo de novo da Cloudbeds. Sem isto, reservas de período aberto ou recente vêm de cache de até 3 min, de período fechado há mais de 30 dias de até 24 h, e o cadastro de quartos de até 6 h",
+	);
 const comparison = z
 	.enum(["dia_da_semana", "data"])
 	.default("dia_da_semana")
@@ -57,7 +63,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 			annotations: READ_ONLY,
 		},
 		() =>
-			run(async () => {
+			rodar(ctx, async (ctx) => {
 				const client = ctx.makeClient();
 				// getHotels, não getHotelDetails: só ele traz o fuso (verificado em 24/11/2026).
 				const [hotels, rooms] = [await getHotels(client), await getRooms(client)];
@@ -100,7 +106,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 			annotations: READ_ONLY,
 		},
 		(a) =>
-			run(async () => {
+			rodar(ctx, async (ctx) => {
 				const client = ctx.makeClient();
 				const res = await client.classic<{ data: Record<string, unknown>[]; count?: number; total?: number }>(
 					"getReservations",
@@ -139,7 +145,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 			annotations: READ_ONLY,
 		},
 		(a) =>
-			run(async () => {
+			rodar(ctx, async (ctx) => {
 				const res = await getReservation(ctx.makeClient(), a.reservation_id);
 				return sanitizeReservation(res.data ?? {});
 			}),
@@ -154,7 +160,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 			annotations: READ_ONLY,
 		},
 		(a) =>
-			run(async () => {
+			rodar(ctx, async (ctx) => {
 				const client = ctx.makeClient();
 				const day = a.data ?? todayIn(tz);
 				const q = { includeAllRooms: true, includeGuestsDetails: true, pageSize: 100 };
@@ -186,7 +192,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 			annotations: READ_ONLY,
 		},
 		(a) =>
-			run(async () => {
+			rodar(ctx, async (ctx) => {
 				assertIsoDate(a.inicio, "início");
 				assertIsoDate(a.fim, "fim");
 				const nights = diffDays(a.inicio, a.fim) + 1;
@@ -250,11 +256,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 				modo_comparacao: comparison,
 				agrupar_por: z.array(groupKeys).default(["source"]),
 				quartos: z.number().int().min(1).optional().describe("sobrescreve a capacidade (padrão: quartos físicos do cadastro)"),
+				ignorar_cache: IGNORAR_CACHE,
 			}),
 			annotations: READ_ONLY,
 		},
 		(a) =>
-			run(() =>
+			rodar(ctx, (ctx) =>
 				performance(ctx.makeClient(), {
 					start: a.inicio,
 					end: a.fim,
@@ -263,6 +270,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 					groupBy: a.agrupar_por,
 					rooms: a.quartos,
 					maxDays,
+					cache: { ignorarCache: a.ignorar_cache },
 				}),
 			),
 	);
@@ -279,11 +287,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 				modo_comparacao: comparison,
 				agrupar_por: z.array(groupKeys).default(["month"]),
 				quartos: z.number().int().min(1).optional(),
+				ignorar_cache: IGNORAR_CACHE,
 			}),
 			annotations: READ_ONLY,
 		},
 		(a) =>
-			run(() =>
+			rodar(ctx, (ctx) =>
 				pace(ctx.makeClient(), {
 					start: a.inicio,
 					end: a.fim,
@@ -292,6 +301,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 					groupBy: a.agrupar_por,
 					rooms: a.quartos,
 					maxDays,
+					cache: { ignorarCache: a.ignorar_cache },
 				}),
 			),
 	);
@@ -304,7 +314,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 			annotations: READ_ONLY,
 		},
 		// A resposta real aninha as origens em data[][] (24/11/2026); sai uma lista plana.
-		() => run(async () => flattenSources((await getSources(ctx.makeClient())).data)),
+		() => rodar(ctx, async (ctx) => flattenSources((await getSources(ctx.makeClient())).data)),
 	);
 
 	server.registerTool(
@@ -321,7 +331,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 			annotations: READ_ONLY,
 		},
 		(a) =>
-			run(async () =>
+			rodar(ctx, async (ctx) =>
 				(
 					await getAvailableRoomTypes(ctx.makeClient(), {
 						startDate: a.checkin,
@@ -342,7 +352,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 			annotations: READ_ONLY,
 		},
 		() =>
-			run(async () => {
+			rodar(ctx, async (ctx) => {
 				const client = ctx.makeClient();
 				const attempt = async (fn: () => Promise<unknown>) => {
 					try {
@@ -374,7 +384,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 			annotations: READ_ONLY,
 		},
 		(a) =>
-			run(async () => {
+			rodar(ctx, async (ctx) => {
 				const client = ctx.makeClient();
 				const body = {
 					settings: { details: false, totals: true },

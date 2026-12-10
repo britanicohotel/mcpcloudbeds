@@ -37,6 +37,55 @@ Atualizado no mesmo commit de cada fase.
 
 ## Onde parou
 
+**10/12/2026: portão da Cloudbeds publicado; a E5 está guardada no
+`git stash` e volta em seguida, por cima do portão.**
+
+Motivo: em 09/12, ferramentas chamadas em paralelo levaram 429 ("API rate
+limit exceeded") em `getHotels` e `getReservationsWithRateDetails`, e tempo
+esgotado em `getAvailableRoomTypes`. Cada chamada de ferramenta criava o próprio
+cliente, com 120 ms de espaçamento e sem coordenação entre elas. O dono aprovou
+o desenho em 10/12 ("Aprovo o desenho").
+
+O que entrou (detalhes no CLAUDE.md, regra 4, e no README):
+
+- `src/cloudbeds/portao.ts` + Durable Object `PortaoCloudbeds` (um só,
+  SQLite, plano Free): janela deslizante de 1 s com 3 req/s, rajada 3,
+  2 simultâneas, teto de 5 req/s; 429 com pausa geral; disjuntor de 60 s
+  depois de 3 falhas seguidas; fila de no máximo 20 s; tempo limite de 15 s;
+  leituras repetidas em 429, 5xx e tempo esgotado, escritas só em 429;
+  deduplicação; cache;
+- escrita sem resposta: "RESULTADO INCERTO", estado relido, auditoria com
+  status `incerto` (valor novo da coluna `escritas.status`, que é TEXT sem
+  CHECK);
+- cache no SQLite do objeto: período aberto ou recente 3 min, fechado há mais
+  de 30 dias 24 h, `getRooms` 6 h. `ignorar_cache` em desempenho e pace. Na
+  paginação, se a 1ª página foi lida agora, as outras também são;
+- bloco `diagnostico_cloudbeds` em toda resposta; log do Worker `cloudbeds_429`
+  (com os cabeçalhos do 429, sem cookie) e `cloudbeds_disjuntor_aberto`;
+- `scripts/verificar-cloudbeds.mjs`: 340 ms entre chamadas.
+
+Testes (`test/portao.test.ts` e `test/conector.test.ts`, 81 no total, contra a
+Cloudbeds simulada com relógio falso, sem a API real):
+
+- os 7 obrigatórios passam: 20 em paralelo (≤ 3/s, ≤ 2 abertas; também com a
+  Cloudbeds a 1,5 s); 429 com Retry-After pausando todas; 429 sem Retry-After
+  (0, 1, 3, 7 s; 0,75× e 1,25× com a variação); disjuntor abre e fecha em 60 s;
+  escrita com tempo esgotado, 5xx ou falha de rede não repetida; escrita com
+  429 repetida; 5 leituras idênticas → 1 requisição;
+- 18 provas por sabotagem, cada uma derrubando o teste certo e restaurada
+  idêntica (cópia, não checkout). A das páginas misturadas passou na primeira
+  rodada: o teste não provava nada, porque a 2ª página vencia junto. O teste
+  foi corrigido, e agora a sabotagem cai.
+
+Não resolvido, a observar:
+
+- o limite da Cloudbeds pode ser por propriedade e não por chave. O hub e os
+  scripts locais chamam por fora do portão;
+- os cabeçalhos de um 429 real seguem desconhecidos. O primeiro aparece no
+  log `cloudbeds_429`;
+- unificar o cache de desempenho e pace (a mesma leitura serviria aos dois)
+  fica para depois de uma conferência de paridade.
+
 **09/12/2026: E1 a E4 feitas e publicadas. Parado antes da primeira escrita
 real em produção**, como combinado (ver "Decisões do dono em 09/12/2026"). O
 próximo passo é um teste controlado, uma alteração reversível escolhida pelo

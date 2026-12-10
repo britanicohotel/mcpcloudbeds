@@ -3,7 +3,7 @@
  * construídos à mão, aplicando os filtros que a API documenta. Registra cada
  * chamada para que os testes confiram cabeçalhos e quantidade de requisições.
  */
-import { CloudbedsClient } from "../src/cloudbeds/client";
+import { CloudbedsClient, transporteLocal } from "../src/cloudbeds/client";
 import type { ReservationWithRates } from "../src/cloudbeds/endpoints";
 
 /** Dados pessoais plantados: pela decisão 1 (acesso total), TÊM de aparecer. */
@@ -283,7 +283,8 @@ export function fakeCloudbeds(reservations: ReservationWithRates[]) {
 		}
 	}) as typeof fetch;
 
-	const makeClient = () =>
-		new CloudbedsClient({ apiKey: "cbat_TESTE", propertyId: "7830", fetchImpl, sleep: async () => {} });
-	return { calls, fetchImpl, makeClient };
+	// Um portão para todos os clientes desta Cloudbeds simulada, como o Durable Object em produção.
+	const transporte = transporteLocal(fetchImpl, "cbat_TESTE");
+	const makeClient = () => new CloudbedsClient({ apiKey: "cbat_TESTE", propertyId: "7830", transporte });
+	return { calls, fetchImpl, makeClient, transporte };
 }

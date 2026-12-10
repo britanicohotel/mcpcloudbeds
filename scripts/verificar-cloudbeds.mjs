@@ -33,7 +33,10 @@ import { readFileSync } from "node:fs";
 const BASE = process.env.VERIFICAR_BASE_URL || "https://api.cloudbeds.com";
 const PROPERTY_ID = process.env.CLOUDBEDS_PROPERTY_ID || "7830";
 const TZ = "America/Sao_Paulo";
-const INTERVALO_MS = 150; // limite documentado: 10 req/s
+// Abaixo de 3 req/s, como o portão do Worker (src/cloudbeds/portao.ts): a FAQ da
+// Cloudbeds limita propriedades a 5 req/s e pode suspender a chave que passar.
+// Este script usa a mesma chave e não passa pelo portão, por isso vai em série.
+const INTERVALO_MS = 340;
 
 // ---------------------------------------------------------------- chave
 function lerChave() {

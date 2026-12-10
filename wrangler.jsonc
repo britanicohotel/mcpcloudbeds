@@ -26,7 +26,28 @@
     "HOTEL_TIMEZONE": "America/Sao_Paulo",
     // Teto de dias por período nas análises. Protege o limite de 50 subrequisições
     // e de 10 ms de CPU por requisição do plano gratuito.
-    "MAX_PERIOD_DAYS": "62"
+    "MAX_PERIOD_DAYS": "62",
+    // Portão da Cloudbeds (src/cloudbeds/portao.ts): inícios por segundo, rajada e
+    // requisições simultâneas. Acima de 5 req/s o código corta para 5.
+    "CLOUDBEDS_RPS": "3",
+    "CLOUDBEDS_BURST": "3",
+    "CLOUDBEDS_MAX_CONCORRENCIA": "2"
+  },
+  // UM objeto (nome fixo "cloudbeds") por onde passa toda chamada à Cloudbeds.
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PORTAO_CLOUDBEDS",
+        "class_name": "PortaoCloudbeds"
+      }
+    ]
+  },
+  // Plano Free: só Durable Objects com SQLite.
+  "exports": {
+    "PortaoCloudbeds": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
   },
   "kv_namespaces": [
     {

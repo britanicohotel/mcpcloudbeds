@@ -11,7 +11,7 @@ import { z } from "zod";
 import { APIS, buscarNoCatalogo, CATALOGO, ESTATICOS, montarChamada, resolverEndpoint, type EntradaCatalogo } from "../cloudbeds/catalogo";
 import type { ToolContext } from "./register";
 import { registrarEscrever } from "./escrita";
-import { run } from "./resultado";
+import { rodar } from "./resultado";
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 const CACHE_TTL_S = 6 * 3600;
@@ -57,7 +57,7 @@ export function registerGenericTools(server: McpServer, ctx: ToolContext): void 
 			annotations: READ_ONLY,
 		},
 		(a) =>
-			run(async () => {
+			rodar(ctx, async (ctx) => {
 				if (a.detalhe) {
 					const r = resolverEndpoint(a.detalhe);
 					if ("erro" in r) throw new Error(r.erro);
@@ -93,7 +93,7 @@ export function registerGenericTools(server: McpServer, ctx: ToolContext): void 
 			annotations: READ_ONLY,
 		},
 		(a) =>
-			run(async () => {
+			rodar(ctx, async (ctx) => {
 				const { entrada, doCaminho } = exigirFaixa(a.endpoint, a.metodo, "leitura");
 				const { caminho, query } = montarChamada(entrada, doCaminho, a.parametros);
 				const base = { endpoint: entrada.id, metodo: entrada.metodo, caminho, doc: entrada.doc };
@@ -134,7 +134,7 @@ export function registerGenericTools(server: McpServer, ctx: ToolContext): void 
 					let ultima: Record<string, unknown> = {};
 					let lidas = 0;
 					while (lidas < a.paginas && client.callsRemaining > 0) {
-						ultima = await client.chamar<Record<string, unknown>>({ metodo: "POST", caminho, host: entrada.host, query, json: corpo });
+						ultima = await client.chamar<Record<string, unknown>>({ metodo: "POST", caminho, host: entrada.host, query, json: corpo, tipo: "leitura" });
 						lidas++;
 						const lista = Object.values(ultima).find(Array.isArray) as unknown[] | undefined;
 						itens.push(...(lista ?? []));
@@ -151,11 +151,13 @@ export function registerGenericTools(server: McpServer, ctx: ToolContext): void 
 						host: entrada.host,
 						query,
 						json: entrada.metodo === "POST" ? (a.corpo ?? {}) : undefined,
+						// Só chega aqui o que o catálogo classifica como leitura (POST de busca/consulta incluído).
+						tipo: "leitura",
 					});
 				}
 
 				if (cacheavel) await ctx.kv!.put(chaveCache, JSON.stringify(resposta), { expirationTtl: CACHE_TTL_S });
-				return { ...base, cache: cacheavel ? "miss" : "nao_se_aplica", paginas_lidas: paginasLidas, chamadas_cloudbeds: client.callsUsed, resposta };
+				return { ...base, cache: cacheavel ? "miss" : "nao_se_aplica", paginas_lidas: paginasLidas, chamadas_cloudbeds: client.diagnostico.chamadas_cloudbeds, resposta };
 			}),
 	);
 

@@ -2,8 +2,18 @@
  * Formato de resposta das ferramentas MCP. Toda saída passa por
  * `removerCartoes` (decisão 1: dado de cartão nunca sai), e toda mensagem de
  * erro por `redactCardNumbers`, porque carrega trecho da resposta da Cloudbeds.
+ *
+ * Toda resposta, de sucesso ou de erro, leva um segundo bloco de texto com o
+ * diagnóstico das chamadas à Cloudbeds daquela ferramenta (`rodar`).
  */
-import { BudgetExceededError, CloudbedsError, MissingApiKeyError } from "../cloudbeds/client";
+import {
+	BudgetExceededError,
+	CloudbedsError,
+	LimiteCloudbedsError,
+	MissingApiKeyError,
+	type CloudbedsClient,
+	type DiagnosticoChamadas,
+} from "../cloudbeds/client";
 import { redactCardNumbers, removerCartoes } from "../privacy";
 
 export const MAX_OUTPUT_CHARS = 90_000;
@@ -19,9 +29,27 @@ export function ok(payload: unknown): ToolResult {
 	return { content: [{ type: "text", text }] };
 }
 
+/** Erro que leva dados junto (ex.: estado relido depois de uma escrita incerta). */
+export class ErroComDados extends Error {
+	constructor(
+		message: string,
+		public readonly dados: Record<string, unknown>,
+	) {
+		super(message);
+		this.name = "ErroComDados";
+	}
+}
+
 export function fail(err: unknown): ToolResult {
 	let text: string;
-	if (err instanceof CloudbedsError) {
+	if (err instanceof ErroComDados) {
+		// O texto inteiro passa pelo filtro de cartões, como toda saída.
+		text = JSON.stringify(removerCartoes({ erro: err.message, ...err.dados }), null, 1);
+		if (text.length > MAX_OUTPUT_CHARS) text = `${text.slice(0, MAX_OUTPUT_CHARS)}
+… [truncado]`;
+	} else if (err instanceof LimiteCloudbedsError) {
+		text = `${err.message}. Nada foi alterado por esta chamada; a proteção do conector segura as chamadas para a chave do hotel não ser suspensa.`;
+	} else if (err instanceof CloudbedsError) {
 		text = `${err.message}${err.requestId ? ` (X-Request-ID ${err.requestId})` : ""}`;
 		if (/does not have permission to VIEW report/i.test(err.message)) {
 			// Verificado em 24/11/2026: não é escopo da chave (recriada com todos os de
@@ -51,4 +79,38 @@ export async function run(fn: () => Promise<unknown>): Promise<ToolResult> {
 	} catch (err) {
 		return fail(err);
 	}
+}
+
+/** Soma o diagnóstico dos clientes criados durante uma chamada de ferramenta. */
+export function somarDiagnosticos(clientes: CloudbedsClient[]): DiagnosticoChamadas {
+	const total: DiagnosticoChamadas = { chamadas_cloudbeds: 0, do_cache: 0, deduplicadas: 0, espera_fila_ms: 0, respostas_429: 0 };
+	for (const c of clientes) {
+		const d = c.diagnostico;
+		for (const k of Object.keys(total) as (keyof DiagnosticoChamadas)[]) total[k] += d[k];
+	}
+	return total;
+}
+
+/**
+ * Executa uma ferramenta com um contexto próprio desta chamada: cada cliente
+ * criado por `makeClient` entra na conta, e a resposta sai com o bloco
+ * `diagnostico_cloudbeds` (chamadas, cache, espera na fila, 429).
+ */
+export async function rodar<C extends { makeClient: () => CloudbedsClient }>(
+	ctx: C,
+	fn: (ctx: C) => Promise<unknown>,
+): Promise<ToolResult> {
+	const clientes: CloudbedsClient[] = [];
+	const local: C = {
+		...ctx,
+		makeClient: () => {
+			const c = ctx.makeClient();
+			clientes.push(c);
+			return c;
+		},
+	};
+	const r = await run(() => fn(local));
+	const diag = somarDiagnosticos(clientes);
+	r.content.push({ type: "text", text: `diagnostico_cloudbeds ${JSON.stringify(diag)}` });
+	return r;
 }

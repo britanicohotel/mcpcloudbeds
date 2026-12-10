@@ -3,7 +3,9 @@ import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { addDays, diffDays, eachNight, parseCloudbedsDateTime, shiftLastYear, todayIn } from "../src/analytics/dates";
 import { extractNights, kpis, onBooksAt } from "../src/analytics/metrics";
-import { BudgetExceededError, CloudbedsClient, CloudbedsError, MISSING_KEY_MESSAGE } from "../src/cloudbeds/client";
+import { BudgetExceededError, CloudbedsClient, CloudbedsError, MISSING_KEY_MESSAGE, transporteLocal, type Transporte } from "../src/cloudbeds/client";
+import { CONFIG_PADRAO } from "../src/cloudbeds/portao";
+import { CACHE_CURTO_S, CACHE_LONGO_S, prazoDoCache } from "../src/tools/analytics";
 import { withAllowlist } from "../src/auth/gate";
 import { isAllowed } from "../src/auth/utils";
 import { removerCartoes } from "../src/privacy";
@@ -169,7 +171,7 @@ describe("cliente Cloudbeds", () => {
 	});
 	it("para no orçamento de chamadas antes do teto do plano gratuito", async () => {
 		const fake = fakeCloudbeds([]);
-		const client = new CloudbedsClient({ apiKey: "k", propertyId: "1", fetchImpl: fake.fetchImpl, budget: 2, sleep: async () => {} });
+		const client = new CloudbedsClient({ apiKey: "k", propertyId: "1", fetchImpl: fake.fetchImpl, budget: 2 });
 		await client.classic("getRooms");
 		await client.classic("getRooms");
 		await expect(client.classic("getRooms")).rejects.toBeInstanceOf(BudgetExceededError);
@@ -376,25 +378,25 @@ describe("correções da verificação contra a Cloudbeds real (24/11/2026)", ()
 	});
 });
 
+// Argumentos válidos para cada ferramenta: o erro tem de vir da chave, não da validação.
+// Ferramenta nova sem entrada aqui faz o teste falhar.
+const VALID_ARGS: Record<string, Record<string, unknown>> = {
+	cloudbeds_desempenho_periodo: { inicio: "2026-07-01", fim: "2026-07-31" },
+	cloudbeds_detalhe_reserva: { reservation_id: "X" },
+	cloudbeds_disponibilidade_venda: { checkin: "2026-12-01", checkout: "2026-12-03" },
+	cloudbeds_insights_consulta: { consulta: { dataset_id: 1, columns: [] } },
+	cloudbeds_insights_status: {},
+	cloudbeds_listar_reservas: {},
+	cloudbeds_movimento_do_dia: {},
+	cloudbeds_origens: {},
+	cloudbeds_pace: { inicio: "2027-01-10", fim: "2027-01-20" },
+	cloudbeds_tarifas_disponibilidade: { inicio: "2026-12-01", fim: "2026-12-03" },
+	cloudbeds_visao_geral_hotel: {},
+	cloudbeds_ler: { endpoint: "getHotels" },
+	cloudbeds_catalogo: { busca: "reservation" },
+	cloudbeds_escrever: { endpoint: "postReservationNote", corpo: { reservationID: "R1", reservationNote: "x" } },
+};
 describe("sem a chave da Cloudbeds", () => {
-	// Argumentos válidos para cada ferramenta: o erro tem de vir da chave, não da validação.
-	// Ferramenta nova sem entrada aqui faz o teste falhar.
-	const VALID_ARGS: Record<string, Record<string, unknown>> = {
-		cloudbeds_desempenho_periodo: { inicio: "2026-07-01", fim: "2026-07-31" },
-		cloudbeds_detalhe_reserva: { reservation_id: "X" },
-		cloudbeds_disponibilidade_venda: { checkin: "2026-12-01", checkout: "2026-12-03" },
-		cloudbeds_insights_consulta: { consulta: { dataset_id: 1, columns: [] } },
-		cloudbeds_insights_status: {},
-		cloudbeds_listar_reservas: {},
-		cloudbeds_movimento_do_dia: {},
-		cloudbeds_origens: {},
-		cloudbeds_pace: { inicio: "2027-01-10", fim: "2027-01-20" },
-		cloudbeds_tarifas_disponibilidade: { inicio: "2026-12-01", fim: "2026-12-03" },
-		cloudbeds_visao_geral_hotel: {},
-		cloudbeds_ler: { endpoint: "getHotels" },
-		cloudbeds_catalogo: { busca: "reservation" },
-		cloudbeds_escrever: { endpoint: "postReservationNote", corpo: { reservationID: "R1", reservationNote: "x" } },
-	};
 	// Ferramentas que não falam com a Cloudbeds: funcionam sem chave.
 	const SEM_CLOUDBEDS = new Set(["cloudbeds_catalogo"]);
 
@@ -402,7 +404,7 @@ describe("sem a chave da Cloudbeds", () => {
 	for (const [rotulo, chave] of [["ausente", undefined], ["vazia", ""], ["só espaços", "   "]] as const) {
 		it(`chave ${rotulo}: toda ferramenta responde '${MISSING_KEY_MESSAGE}' sem chamar a Cloudbeds`, async () => {
 			const { client, call, fake } = await connect(JULY_2026, (f) =>
-				new CloudbedsClient({ apiKey: chave, propertyId: "7830", fetchImpl: f.fetchImpl, sleep: async () => {} }),
+				new CloudbedsClient({ apiKey: chave, propertyId: "7830", fetchImpl: f.fetchImpl }),
 			);
 			const { tools } = await client.listTools();
 			expect(tools.map((t) => t.name).sort()).toEqual(Object.keys(VALID_ARGS).sort());
@@ -517,6 +519,36 @@ describe("escrita com prévia, confirmação e auditoria (E4)", () => {
 		const escritas = () => ctx.fake.calls.filter((c) => c.method !== "GET");
 		return { ...ctx, registros, escritas, trocarLogin: (l: string) => (quem = l) };
 	}
+
+	it("escrita sem resposta: não repete, relê o estado e audita como incerta", async () => {
+		const registros: RegistroEscrita[] = [];
+		let posts = 0;
+		let transporte: Transporte | undefined;
+		const ctx = await connect(
+			JULY_2026,
+			(fake) => {
+				// A Cloudbeds recebe o POST e nunca responde; leituras seguem normais.
+				const pendura = ((input: RequestInfo | URL, init?: RequestInit) => {
+					if (init?.method !== "POST") return fake.fetchImpl(input, init);
+					posts++;
+					return new Promise<Response>((_, rej) => init.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))));
+				}) as typeof fetch;
+				transporte ??= transporteLocal(pendura, "cbat_TESTE", { config: { ...CONFIG_PADRAO, timeoutMs: 50 } });
+				return new CloudbedsClient({ apiKey: "cbat_TESTE", propertyId: "7830", transporte });
+			},
+			{ quemChama: () => "britanicohotel", auditoria: { registrar: async (r) => void registros.push(r) } },
+		);
+		const { confirmacao } = (await ctx.call("cloudbeds_escrever", pedidoNota)).json();
+		const out = await ctx.call("cloudbeds_escrever", { endpoint: "postReservationNote", confirmacao });
+		expect(out.isError).toBe(true);
+		const j = out.json();
+		expect(j.erro).toMatch(/^RESULTADO INCERTO: sem resposta em 0.05 s/);
+		expect(j.status).toMatch(/não repetido/);
+		expect(j.estado_atual.endpoint).toBe("getReservationNotes");
+		expect(posts).toBe(1);
+		expect(registros.at(-1)).toMatchObject({ status: "incerto", endpoint: "postReservationNote" });
+		expect(registros.at(-1)!.depois).toContain("getReservationNotes");
+	});
 
 	it("a prévia não altera nada: lê o estado atual e devolve a confirmação", async () => {
 		const { call, escritas } = await preparar();
@@ -701,9 +733,61 @@ describe("chave colada com sobra", () => {
 	it("espaço, quebra de linha e aspas nas pontas da chave são removidos antes de enviar", async () => {
 		const fake = fakeCloudbeds([]);
 		for (const colada of ["  cbat_TESTE\n", '"cbat_TESTE"', "'cbat_TESTE' "]) {
-			const c = new CloudbedsClient({ apiKey: colada, propertyId: "7830", fetchImpl: fake.fetchImpl, sleep: async () => {} });
+			const c = new CloudbedsClient({ apiKey: colada, propertyId: "7830", fetchImpl: fake.fetchImpl });
 			await c.classic("getRooms");
 		}
 		expect(fake.calls.map((x) => x.headers["x-api-key"])).toEqual(["cbat_TESTE", "cbat_TESTE", "cbat_TESTE"]);
+	});
+});
+
+describe("portão nas ferramentas", () => {
+	it("toda resposta, de sucesso ou de erro, traz o diagnóstico das chamadas à Cloudbeds", async () => {
+		for (const nome of FERRAMENTAS) {
+			// Uma Cloudbeds (e um portão) por ferramenta: juntas, passariam de 3 req/s e o teste esperaria a fila.
+			const { client } = await connect();
+			const r = (await client.callTool({ name: nome, arguments: VALID_ARGS[nome] })) as { content: { text: string }[] };
+			expect(r.content[1]?.text, nome).toMatch(
+				/^diagnostico_cloudbeds \{"chamadas_cloudbeds":\d+,"do_cache":\d+,"deduplicadas":\d+,"espera_fila_ms":\d+,"respostas_429":\d+\}$/,
+			);
+		}
+	});
+
+	it("desempenho repetido sai do cache do portão; ignorar_cache lê tudo de novo", async () => {
+		const { client, call, fake } = await connect();
+		const args = { inicio: "2026-07-01", fim: "2026-07-31" };
+		const a = await call("cloudbeds_desempenho_periodo", args);
+		expect(a.json().chamadas_cloudbeds).toBe(3); // getRooms + período + ano anterior
+		const antes = fake.calls.length;
+		const b = await call("cloudbeds_desempenho_periodo", args);
+		expect(fake.calls.length).toBe(antes);
+		expect(b.json().chamadas_cloudbeds).toBe(0);
+		expect(b.json().atual).toEqual(a.json().atual);
+		const r = (await client.callTool({ name: "cloudbeds_desempenho_periodo", arguments: args })) as { content: { text: string }[] };
+		expect(JSON.parse(r.content[1]!.text.replace("diagnostico_cloudbeds ", ""))).toMatchObject({ chamadas_cloudbeds: 0, do_cache: 3 });
+		await call("cloudbeds_desempenho_periodo", { ...args, ignorar_cache: true });
+		expect(fake.calls.length).toBe(antes + 3);
+	});
+
+	it("prazo do cache: período aberto ou recente 3 min; fechado há mais de 30 dias, 24 h", () => {
+		expect(prazoDoCache("2026-07-31", "2026-12-10")).toBe(CACHE_LONGO_S);
+		expect(prazoDoCache("2026-11-10", "2026-12-10")).toBe(CACHE_CURTO_S);
+		expect(prazoDoCache("2026-11-09", "2026-12-10")).toBe(CACHE_LONGO_S);
+		expect(prazoDoCache("2027-01-20", "2026-12-10")).toBe(CACHE_CURTO_S);
+	});
+
+	it("leitura genérica de POST de consulta é leitura: repete em 5xx em vez de virar resultado incerto", async () => {
+		let n = 0;
+		const { call } = await connect(JULY_2026, (fake) => {
+			const instavel = ((input: RequestInfo | URL, init?: RequestInit) =>
+				String(input).includes("/datainsights/v1.1/reports/query/data") && n++ === 0
+					? Promise.resolve(new Response("erro", { status: 502 }))
+					: fake.fetchImpl(input, init)) as typeof fetch;
+			return new CloudbedsClient({ apiKey: "cbat_TESTE", propertyId: "7830", fetchImpl: instavel });
+		});
+		const out = await call("cloudbeds_insights_consulta", { consulta: { dataset_id: 1, columns: [] } });
+		// A segunda tentativa chega ao 403 simulado (permissão do usuário), não a "RESULTADO INCERTO".
+		expect(out.text).not.toContain("INCERTO");
+		expect(out.text).toContain("permission to VIEW report");
+		expect(n).toBe(2);
 	});
 });

@@ -16,10 +16,10 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { montarChamada, resolverEndpoint, type EntradaCatalogo } from "../cloudbeds/catalogo";
-import type { CloudbedsClient } from "../cloudbeds/client";
+import { ResultadoIncertoError, type CloudbedsClient } from "../cloudbeds/client";
 import { isCardKey, removerCartoes } from "../privacy";
 import type { ToolContext } from "./register";
-import { run } from "./resultado";
+import { ErroComDados, rodar } from "./resultado";
 
 /** Um registro de escrita, sem dado pessoal de hóspede (decisão 2). */
 export interface RegistroEscrita {
@@ -269,7 +269,7 @@ export function registrarEscrever(server: McpServer, ctx: ToolContext): void {
 			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
 		},
 		(a) =>
-			run(async () => {
+			rodar(ctx, async (ctx) => {
 				// A chave vem antes de tudo: sem ela, nada a fazer.
 				const client = ctx.makeClient();
 				const login = ctx.quemChama?.();
@@ -314,15 +314,28 @@ export function registrarEscrever(server: McpServer, ctx: ToolContext): void {
 							...(pedido.formato === "form" ? { form: pedido.corpo } : pedido.formato ? { json: pedido.corpo } : {}),
 						});
 					} catch (err) {
+						const incerto = err instanceof ResultadoIncertoError;
+						// Escrita incerta (rede, tempo esgotado ou 5xx): o portão NÃO repete. Relê o
+						// estado, como a prévia, para quem pediu conferir antes de tentar de novo.
+						const estadoAgora = incerto && client.callsRemaining > 0 ? await lerEstado(client, leitura) : null;
 						await ctx.auditoria.registrar({
 							...base,
 							parametros: parametrosAudit,
 							antes: pedido.antes_auditoria,
-							depois: null,
-							status: "erro",
+							depois: estadoAgora ? await paraAuditoria(estadoAgora) : null,
+							status: incerto ? "incerto" : "erro",
 							request_id: client.lastRequestId,
 							detalhe: (err as Error).message.slice(0, 500),
 						});
+						if (incerto) {
+							throw new ErroComDados((err as Error).message, {
+								status: "RESULTADO INCERTO — não repetido",
+								endpoint: e.id,
+								estado_atual: estadoAgora ?? { nota: "sem leitura correspondente; confira na Cloudbeds" },
+								orientacao:
+									"Compare o estado atual com o pedido. Se a mudança não aparece, faça uma prévia nova antes de tentar de novo: a confirmação anterior já foi usada.",
+							});
+						}
 						throw err;
 					}
 					const requestId = client.lastRequestId;

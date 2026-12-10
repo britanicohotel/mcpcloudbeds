@@ -15,7 +15,11 @@ implantação no `README.md`.
    - a prévia lê o estado atual e emite um token de uso único no KV, válido por
      10 minutos e preso ao login e ao pedido;
    - só com o token a escrita executa; depois relê e confirma;
-   - fica registrada no D1 (tabela `escritas`), sem dado pessoal de hóspede.
+   - fica registrada no D1 (tabela `escritas`), sem dado pessoal de hóspede;
+   - escrita sem resposta (tempo esgotado, falha de rede ou 5xx) **nunca é
+     repetida**: volta "RESULTADO INCERTO" com o estado relido, e a auditoria
+     grava o status `incerto`. Só o 429 é repetido, porque nele a Cloudbeds
+     não processou nada.
 
    A faixa `bloqueada` nunca executa:
    - cartões; usuários, credenciais, chaves e OAuth; fechaduras;
@@ -45,9 +49,24 @@ implantação no `README.md`.
    lê as props do token em `ctx.props`: `getMcpAuthContext()` devolve undefined
    nesse ponto, e foi isso que barrou todo mundo até 24/11/2026. Não voltar ao
    comportamento do template, que emitia token para qualquer conta.
-4. **Limites do plano Free**: orçamento de 40 chamadas por requisição e
-   `MAX_PERIOD_DAYS` por análise. Ferramenta nova que pagina precisa respeitar
-   `client.callsRemaining`.
+4. **Toda chamada à Cloudbeds passa pelo portão único** (`src/cloudbeds/portao.ts`,
+   dentro do Durable Object `PortaoCloudbeds`), compartilhado por todas as
+   ferramentas, isolates e APIs (Insights inclusive):
+   - 3 req/s em qualquer janela de 1 s, rajada 3, 2 simultâneas
+     (`CLOUDBEDS_RPS`, `CLOUDBEDS_BURST`, `CLOUDBEDS_MAX_CONCORRENCIA`). O teto
+     de 5 req/s vale mesmo contra a variável (`TETO_RPS`);
+   - 429 pausa todas as chamadas (Retry-After ou 1, 2, 4 s com variação, no
+     máximo 3 novas tentativas); 3 falhas seguidas (429 ou 5xx) abrem o
+     disjuntor por 60 s; ninguém espera mais de 20 s na fila; tempo limite de
+     15 s por requisição;
+   - só `src/cloudbeds/fabrica.ts` cria `CloudbedsClient` no Worker, e só o
+     portão chama a Cloudbeds. Um teste de arquitetura (`test/portao.test.ts`)
+     falha se outro arquivo fizer isso;
+   - scripts locais usam a mesma chave por fora do portão: em série, com
+     340 ms entre chamadas.
+
+   Plano Free: orçamento de 40 chamadas por requisição e `MAX_PERIOD_DAYS` por
+   análise. Ferramenta nova que pagina precisa respeitar `client.callsRemaining`.
 5. **Credencial nunca em argumento de linha de comando, log ou mensagem de
    erro.** Segredos só por `wrangler secret put` (que pergunta o valor), por
    pipe ou pelo painel da Cloudflare, sempre como tipo **Secret**.
@@ -79,8 +98,16 @@ implantação no `README.md`.
 - `src/env.d.ts` — segredos opcionais, tipados à mão (fora de `secrets.required`)
 - `src/auth/` — login via GitHub (adaptado do template oficial da Cloudflare) e
   `gate.ts`, a allowlist por chamada
-- `src/cloudbeds/client.ts` — HTTP, orçamento de chamadas, espaçamento, erros;
-  `chamar` fala com qualquer API (form-urlencoded na clássica, JSON nas demais)
+- `src/cloudbeds/client.ts` — monta os pedidos, orçamento de chamadas, erros e
+  diagnóstico; `chamar` fala com qualquer API (form-urlencoded na clássica,
+  JSON nas demais). Não faz HTTP: entrega o pedido ao portão
+- `src/cloudbeds/portao.ts` — o portão (função pura, testável): janela de 1 s,
+  simultâneas, fila de 20 s, 429, disjuntor, novas tentativas seguras,
+  deduplicação e cache; é o único lugar que põe a chave no pedido
+- `src/cloudbeds/portao-do.ts` — Durable Object `PortaoCloudbeds`, um só
+  (nome fixo "cloudbeds"), com cache e estado do disjuntor no SQLite dele
+- `src/cloudbeds/fabrica.ts` — `clienteDoAmbiente(env)`, o único jeito de criar
+  cliente no Worker
 - `src/cloudbeds/catalogo.json` — os endpoints da documentação com a faixa
   (gerado; não editar à mão) e `catalogo.ts`, que resolve e monta as chamadas
 - `src/cloudbeds/endpoints.ts` — endpoints usados pelas ferramentas dedicadas
