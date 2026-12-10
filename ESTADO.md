@@ -37,6 +37,34 @@ Atualizado no mesmo commit de cada fase.
 
 ## Onde parou
 
+**10/12/2026, 14h UTC: escrita pelo chat do Claude verificada** (pedido do
+dono; criada, confirmada e cancelada por ele numa conversa nova do Claude).
+
+- Reserva de teste `4702156994484`, 11→12/12, Quarto com cama Queen, Walk-In
+  (`s-2`), com e-mail de confirmação pedido. Hóspede real (o próprio dono);
+  nome e e-mail ficam fora deste arquivo.
+- Auditoria (`escritas`, linhas 3 a 5), todas `executado`:
+  - 3: `postReservation` (`not_confirmed`), X-Request-ID
+    12dba819-774b-475a-96f3-4532a3912278-26121014;
+  - 4: `putReservation` → `confirmed`, X-Request-ID
+    09ca03f2-7743-4c6b-b0d0-d1d255b8ba72-26121014;
+  - 5: `putReservation` → `canceled`, X-Request-ID
+    bcd953bb-402b-479a-8ca3-46f42bfca2db-26121014;
+  - nenhuma das três tem nome, sobrenome ou e-mail (busca por termo nas
+    colunas parametros, antes, depois e detalhe); `sendEmailConfirmation`
+    ficou registrado.
+- Espelho: 5 avisos de webhook da reserva (created, accommodation_changed,
+  status_changed ×2), todos processados em ~130 ms. O cancelamento chegou ao
+  D1 2 s depois (status `canceled`, total 0). O aviso da confirmação deu
+  "reserva sem mudança": o cron das 14:00:55 UTC leu a reserva no mesmo
+  segundo (provável; o estado do cron já foi sobrescrito).
+- **Lição sobre o conector:** depois de deploy que muda a lista de
+  ferramentas, uma sessão já aberta do Claude Code continua com a lista velha,
+  mesmo com Reconnect no `/mcp` e reconexão no site. Conversa nova pega a
+  lista atual.
+- Continua sem verificação real: escritas JSON (APIs novas com Bearer),
+  `putRate`/`patchRate` e governança (módulo inativo no hotel).
+
 **10/12/2026, tarde: E5 publicada (versão `ec4ad7a3`) e webhooks assinados
 (12:2x UTC, com o ok do dono: "Pode assinar").**
 
