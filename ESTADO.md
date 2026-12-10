@@ -77,8 +77,32 @@ Cloudbeds simulada com relógio falso, sem a API real):
   rodada: o teste não provava nada, porque a 2ª página vencia junto. O teste
   foi corrigido, e agora a sabotagem cai.
 
+**Em produção** (versão `b89ba4b3`, publicada em 10/12 às 11:28 UTC; o deploy
+criou o Durable Object `PortaoCloudbeds`). Teste leve às 11:29 UTC, as cinco
+ferramentas chamadas ao mesmo tempo pelo conector do Claude:
+
+| Ferramenta | Requisições à Cloudbeds | Do cache | Espera na fila | 429 |
+|---|---|---|---|---|
+| `cloudbeds_visao_geral_hotel` | 2 | 0 | 4,96 s | 0 |
+| `cloudbeds_movimento_do_dia` | 3 | 0 | 5,90 s | 0 |
+| `cloudbeds_origens` | 1 | 0 | 5,63 s | 0 |
+| `cloudbeds_desempenho_periodo` (nov/2026) | 5 | 1 (`getRooms`, gravado pelo pace segundos antes) | 1,04 s | 0 |
+| `cloudbeds_pace` (10 a 30/01/2027) | 5 | 0 | 1,47 s | 0 |
+
+- **Zero 429.** São 16 requisições; a 3 por segundo levam pelo menos ~5 s, o
+  que bate com a maior espera (5,9 s);
+- as ferramentas pequenas esperaram mais porque desempenho e pace entraram
+  primeiro na fila, que é por ordem de chegada;
+- **o tempo total de cada ferramenta não foi medido.** O `wrangler tail` não
+  conectou, porque o DNS deste computador não resolve
+  `tail.developers.workers.dev`. O Workers Logs está ligado: as invocações
+  dessa hora estão no painel da Cloudflare (Observability), que exige login.
+
 Não resolvido, a observar:
 
+- a fila por ordem de chegada faz uma ferramenta de 1 chamada esperar atrás
+  de uma análise de 5. Se incomodar, a saída é prioridade por tamanho, que
+  não está feita;
 - o limite da Cloudbeds pode ser por propriedade e não por chave. O hub e os
   scripts locais chamam por fora do portão;
 - os cabeçalhos de um 429 real seguem desconhecidos. O primeiro aparece no
