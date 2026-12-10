@@ -37,6 +37,35 @@ Atualizado no mesmo commit de cada fase.
 
 ## Onde parou
 
+**10/12/2026, tarde: E5 publicada (versão `ec4ad7a3`). Os webhooks NÃO estão
+assinados: isso espera o ok do dono.**
+
+- migração `0002_espelho.sql` aplicada no D1 remoto (11:5x UTC);
+- deploy com o cron `*/15 * * * *`; segredo `CLOUDBEDS_WEBHOOK_SECRET` mandado
+  ao Worker por pipe;
+- webhook conferido em produção, sem gravar nada nem chamar a Cloudbeds:
+  - GET → 405;
+  - POST sem cabeçalho → 401;
+  - POST autenticado de outra propriedade → 200 "ignorado" (o segredo confere);
+  - `/mcp` continua 401 sem OAuth;
+- **primeiro cron: 12:15:55 UTC.** A execução das 12:00 não aconteceu (cron
+  novo leva alguns minutos para valer). Resultado:
+  - 0 erros, 5 chamadas à Cloudbeds, 99 linhas gravadas;
+  - incremental com cursor no horário do hotel (`09:15:55`), 4 reservas
+    modificadas na última hora;
+  - cadastros: 21 quartos, 29 origens;
+  - backfill: dez e nov/2028 (vazios), cobertura desde 01/11/2028;
+- **a acompanhar:**
+  - o backfill anda 2 meses por execução: 72 meses levam umas 36 execuções,
+    cerca de 9 h;
+  - a prova de CPU de verdade vem quando ele chegar aos meses com reservas
+    (2027 para trás, ~150 por mês). Se `backfill_mes` parar de mudar, é o
+    limite de 10 ms;
+  - quando cobrir, comparar um mês fechado pelo espelho e com
+    `ignorar_cache: true`;
+- como conferir (sem dado pessoal):
+  `npx wrangler d1 execute cloudbeds_mcp --remote --command "SELECT chave, valor FROM sync_estado"`.
+
 **10/12/2026: portão da Cloudbeds publicado.**
 
 Motivo: em 09/12, ferramentas chamadas em paralelo levaram 429 ("API rate
