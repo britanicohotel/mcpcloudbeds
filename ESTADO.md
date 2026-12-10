@@ -54,11 +54,11 @@ Atualizado no mesmo commit de cada fase.
   - reservation/deleted `91505a6b5a0ea7e7205600de2deefbc7`;
   - reservation/changed `8a485e57c788e496920443ca07a29310`;
   - nightAudit/completed `ebca71d291f37cc9909af9030bd5a681`;
-- **a confirmar:** o primeiro aviso real. Às 12:24 UTC, `eventos_webhook`
-  ainda estava vazia. Quando uma reserva mudar, deve aparecer uma linha com
-  `processado_em` preenchido. Se a Cloudbeds entregar sem o cabeçalho, o
-  conector responde 401 e nada é gravado: a tabela fica vazia mesmo com
-  reservas mudando, e esse é o sinal;
+- **primeiro aviso real: 12:29:40 UTC**, `reservation/status_changed`. Passou
+  pelo cabeçalho (sem ele, a resposta seria 401 e nada seria gravado) e foi
+  processado em 136 ms ("reserva atualizada"). A carga gravada tem só versao,
+  evento, timestamp, propriedade, reserva e status. **Webhook confirmado de
+  ponta a ponta;**
 
 - migração `0002_espelho.sql` aplicada no D1 remoto (11:5x UTC);
 - deploy com o cron `*/15 * * * *`; segredo `CLOUDBEDS_WEBHOOK_SECRET` mandado
@@ -76,8 +76,10 @@ Atualizado no mesmo commit de cada fase.
   - cadastros: 21 quartos, 29 origens;
   - backfill: dez e nov/2028 (vazios), cobertura desde 01/11/2028;
 - **a acompanhar:**
-  - o backfill anda 2 meses por execução: 72 meses levam umas 36 execuções,
-    cerca de 9 h;
+  - o backfill anda 2 páginas de 100 reservas por execução. Meses futuros
+    quase vazios vão 2 por execução; meses cheios (135 a 160 reservas) usam
+    as 2 páginas, 1 mês por execução. Conta revista: umas 60 execuções,
+    cerca de 15 h, não 9 h. Às 12:30 UTC estava em 2028-08, sem erro;
   - a prova de CPU de verdade vem quando ele chegar aos meses com reservas
     (2027 para trás, ~150 por mês). Se `backfill_mes` parar de mudar, é o
     limite de 10 ms;
