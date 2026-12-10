@@ -43,7 +43,10 @@ implantação no `README.md`.
 
    As ferramentas de reserva ainda usam a lista de permitidos de
    `sanitizeReservation`, agora com os dados completos do hóspede. Dado
-   pessoal de hóspede não vai para o D1 (decisão 2).
+   pessoal de hóspede não vai para o D1 (decisão 2): o espelho grava por lista
+   de permitidos (`src/espelho/mapear.ts`), e a carga dos webhooks também
+   (`cargaPermitida` em `src/espelho/webhook.ts`). Campo novo da Cloudbeds fica
+   de fora sem precisar de filtro.
 3. **A allowlist do GitHub barra antes de emitir token** (`/callback`) e de novo
    a cada chamada (`withAllowlist` em `src/auth/gate.ts`). A segunda barreira
    lê as props do token em `ctx.props`: `getMcpAuthContext()` devolve undefined
@@ -90,6 +93,10 @@ implantação no `README.md`.
   antes de commitar: a faixa é decidida por padrões em `scripts/gerar-catalogo.mjs`.
 - `npm run verificar` — conferência contra a Cloudbeds real com a chave do `.dev.vars`
   (só nomes de campo, tipos e contagens; `-- --apenas=pms|fuso|insights|receita|bloqueios`)
+- `node scripts/assinar-webhooks.mjs` — lista as assinaturas de webhook e mostra o
+  que falta (só leitura). `--executar` assina, e **só com o ok do dono**: é escrita
+  na Cloudbeds. O segredo vem do `.dev.vars` e vai no cabeçalho, nunca na URL
+- `npx wrangler d1 migrations apply cloudbeds_mcp --remote` — aplica `migrations/`
 
 ## Estrutura
 
@@ -116,8 +123,18 @@ implantação no `README.md`.
 - `src/tools/generico.ts` — `cloudbeds_catalogo` e `cloudbeds_ler`
 - `src/tools/escrita.ts` — `cloudbeds_escrever` (prévia, token, auditoria)
 - `src/tools/resultado.ts` — formato de resposta; toda saída passa por `removerCartoes`
+- `src/espelho/` — espelho das reservas no D1, sem dado pessoal:
+  - `mapear.ts`: reserva → linhas, por lista de permitidos;
+  - `d1.ts`: gravação (só o que mudou) e leitura no formato da API;
+  - `sincronizar.ts`: o cron de 15 min (incremental, cadastros, backfill, revisão),
+    os eventos de webhook e `espelhoCobre`, que decide se as análises podem
+    ler dele;
+  - `webhook.ts`: POST `/webhooks/cloudbeds`, autenticado pelo cabeçalho
+    `X-Britanico-Webhook`.
 - `src/privacy.ts` — dados de hóspede completos, cartão nunca
 - `scripts/` — gerador do catálogo e verificação contra a Cloudbeds real
-- `migrations/` — schema do D1 (`0001_escritas.sql`: auditoria das escritas);
-  aplicar com `npx wrangler d1 migrations apply cloudbeds_mcp --remote`
-- `test/` — testes com Cloudbeds simulada
+- `migrations/` — schema do D1 (`0001_escritas.sql`: auditoria das escritas;
+  `0002_espelho.sql`: espelho e eventos de webhook); aplicar com
+  `npx wrangler d1 migrations apply cloudbeds_mcp --remote`
+- `test/` — testes com Cloudbeds simulada e D1 local (`d1-local.ts`, sobre
+  `node:sqlite`, com as migrações de verdade)

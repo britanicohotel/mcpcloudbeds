@@ -12,6 +12,12 @@
 interface CloudbedsOptionalSecrets {
 	/** Chave da Cloudbeds só deste conector (prefixo cbat_). Ausente até a Fase 5. */
 	CLOUDBEDS_API_KEY?: string;
+	/**
+	 * Valor do cabeçalho X-Britanico-Webhook combinado com a Cloudbeds na
+	 * assinatura dos webhooks. Ausente: o webhook responde 503 e o espelho segue
+	 * só pelo cron.
+	 */
+	CLOUDBEDS_WEBHOOK_SECRET?: string;
 }
 
 // `Env` global (usado por ExportedHandler<Env>) e `Cloudflare.Env` (o tipo de

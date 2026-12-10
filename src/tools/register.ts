@@ -18,9 +18,11 @@ import {
 	insightsStockReports,
 	physicalRooms,
 } from "../cloudbeds/endpoints";
-import { addDays, assertIsoDate, diffDays, todayIn } from "../analytics/dates";
+import { addDays, assertIsoDate, diffDays, shiftLastYear, todayIn, type ComparisonMode } from "../analytics/dates";
+import { lerEstadoSync } from "../espelho/d1";
+import { espelhoCobre } from "../espelho/sincronizar";
 import { sanitizeReservation } from "../privacy";
-import { pace, performance } from "./analytics";
+import { MAX_LOS, pace, performance, type Fonte } from "./analytics";
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
@@ -34,6 +36,8 @@ export interface ToolContext {
 	quemChama?: () => string | undefined;
 	/** Onde a escrita registra a auditoria (D1 em produção; memória nos testes). */
 	auditoria?: import("./escrita").Auditoria;
+	/** D1 com o espelho das reservas. Sem ele, as análises leem da Cloudbeds. */
+	db?: D1Database;
 }
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use AAAA-MM-DD");
@@ -43,8 +47,27 @@ const IGNORAR_CACHE = z
 	.boolean()
 	.default(false)
 	.describe(
-		"lê tudo de novo da Cloudbeds. Sem isto, reservas de período aberto ou recente vêm de cache de até 3 min, de período fechado há mais de 30 dias de até 24 h, e o cadastro de quartos de até 6 h",
+		"lê tudo de novo direto da Cloudbeds. Sem isto, as reservas vêm do espelho no D1 quando ele cobre o período (sincronizado a cada 15 min e pelos webhooks); senão, da Cloudbeds com cache de até 3 min (período aberto ou recente) ou 24 h (fechado há mais de 30 dias), e o cadastro de quartos de até 6 h",
 	);
+
+/**
+ * Espelho no D1 quando ele cobre todos os períodos pedidos; senão a API, com o
+ * motivo (vai na resposta, em fonte.motivo_sem_espelho).
+ */
+async function escolherFonte(ctx: ToolContext, periodos: [string, string][], ignorarCache: boolean): Promise<Fonte> {
+	if (ignorarCache) return { tipo: "api", motivo: "ignorar_cache pedido" };
+	if (!ctx.db) return { tipo: "api", motivo: "espelho não configurado" };
+	try {
+		const estado = await lerEstadoSync(ctx.db);
+		const cobre = espelhoCobre(estado, periodos, Date.now(), MAX_LOS);
+		if (!cobre.ok) return { tipo: "api", motivo: cobre.motivo };
+		return { tipo: "espelho", db: ctx.db, sincronizadoEm: estado.incremental_ultima! };
+	} catch (e) {
+		return { tipo: "api", motivo: `espelho indisponível (${e instanceof Error ? e.message : String(e)})`.slice(0, 200) };
+	}
+}
+
+const anoAnterior = (inicio: string, fim: string, modo: ComparisonMode): [string, string] => [shiftLastYear(inicio, modo), shiftLastYear(fim, modo)];
 const comparison = z
 	.enum(["dia_da_semana", "data"])
 	.default("dia_da_semana")
@@ -261,8 +284,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 			annotations: READ_ONLY,
 		},
 		(a) =>
-			rodar(ctx, (ctx) =>
+			rodar(ctx, async (ctx) =>
 				performance(ctx.makeClient(), {
+					fonte: await escolherFonte(
+						ctx,
+						a.comparar_ano_anterior ? [[a.inicio, a.fim], anoAnterior(a.inicio, a.fim, a.modo_comparacao)] : [[a.inicio, a.fim]],
+						a.ignorar_cache,
+					),
 					start: a.inicio,
 					end: a.fim,
 					compare: a.comparar_ano_anterior,
@@ -292,8 +320,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 			annotations: READ_ONLY,
 		},
 		(a) =>
-			rodar(ctx, (ctx) =>
+			rodar(ctx, async (ctx) =>
 				pace(ctx.makeClient(), {
+					fonte: await escolherFonte(ctx, [[a.inicio, a.fim], anoAnterior(a.inicio, a.fim, a.modo_comparacao)], a.ignorar_cache),
 					start: a.inicio,
 					end: a.fim,
 					asOf: Date.now(),

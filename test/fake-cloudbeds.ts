@@ -159,8 +159,20 @@ export function fakeCloudbeds(reservations: ReservationWithRates[]) {
 				const from = q.get("reservationCheckOutFrom") ?? "0000-00-00";
 				const to = q.get("reservationCheckOutTo") ?? "9999-99-99";
 				const excl = new Set((q.get("excludeStatuses") ?? "").split(",").filter(Boolean));
+				// Usados pelo espelho. CONFIRMADO em 09/12/2026 (ESTADO.md): reservationID e
+				// includeDeleted são aceitos; modifiedFrom é comparado no horário do hotel,
+				// o mesmo formato de dateModified.
+				const modificadas = q.get("modifiedFrom");
+				const id = q.get("reservationID");
+				const comExcluidas = q.get("includeDeleted") === "true";
 				const filtered = reservations.filter(
-					(r) => r.reservationCheckOut! >= from && r.reservationCheckOut! <= to && !excl.has(r.status),
+					(r) =>
+						r.reservationCheckOut! >= from &&
+						r.reservationCheckOut! <= to &&
+						!excl.has(r.status) &&
+						(comExcluidas || !r.isDeleted) &&
+						(!id || r.reservationID === id) &&
+						(!modificadas || (r.dateModified ?? "") >= modificadas),
 				);
 				const page = Number(q.get("pageNumber") ?? 1);
 				const size = Number(q.get("pageSize") ?? 100);

@@ -37,8 +37,7 @@ Atualizado no mesmo commit de cada fase.
 
 ## Onde parou
 
-**10/12/2026: portão da Cloudbeds publicado; a E5 está guardada no
-`git stash` e volta em seguida, por cima do portão.**
+**10/12/2026: portão da Cloudbeds publicado.**
 
 Motivo: em 09/12, ferramentas chamadas em paralelo levaram 429 ("API rate
 limit exceeded") em `getHotels` e `getReservationsWithRateDetails`, e tempo
@@ -109,6 +108,85 @@ Não resolvido, a observar:
   log `cloudbeds_429`;
 - unificar o cache de desempenho e pace (a mesma leitura serviria aos dois)
   fica para depois de uma conferência de paridade.
+**E5 — espelho das reservas no D1 e webhooks** (começada em 09/12, pausada
+para o portão, retomada e terminada em 10/12 com o ok do dono: "Retomar a E5").
+
+O que entrou:
+
+- `migrations/0002_espelho.sql`: reservas, quartos_reserva, diarias, quartos,
+  origens, sync_estado e eventos_webhook. Sem dado pessoal;
+- `src/espelho/mapear.ts`: lista de permitidos, com uma impressão do conteúdo
+  para não regravar reserva igual;
+- `src/espelho/d1.ts`: gravação por `json_each` (uma consulta por página),
+  estado, cadastros e leitura de um período no formato da API;
+- `src/espelho/sincronizar.ts`: o cron, os eventos de webhook e `espelhoCobre`.
+  O cron faz o incremental (margem de 10 min), os cadastros uma vez por dia, o
+  backfill do horizonte (+24 meses) até jan/2023 com 2 páginas por execução, e
+  a revisão diária (mês passado e os 3 próximos). O teto é de 80 mil linhas
+  gravadas por dia;
+- `src/espelho/webhook.ts`: POST `/webhooks/cloudbeds`. Confere o cabeçalho
+  `X-Britanico-Webhook` em tempo constante (401 sem ele; 503 sem o segredo no
+  Worker), aceita as duas grafias de `reservationID`/`propertyID`, ignora
+  outra propriedade, grava a carga por lista de permitidos (nunca notas nem
+  hóspede), responde 200 e relê a reserva depois (`waitUntil`);
+- `index.ts`: a rota do webhook vem antes do OAuth, e o `scheduled` vem com
+  `triggers.crons ["*/15 * * * *"]`. **O cron e os webhooks usam
+  `clienteDoAmbiente(env)`, ou seja, o portão**;
+- desempenho e pace leem do espelho quando `espelhoCobre` diz sim (todos os
+  períodos, o ano anterior inclusive). O campo `fonte` da resposta diz de onde
+  veio e por quê. `ignorar_cache: true` força a Cloudbeds;
+- `scripts/assinar-webhooks.mjs`: por padrão só lê (`getWebhooks`) e mostra o
+  plano; `--executar` assina 9 eventos (reserva: created, status_changed,
+  dates_changed, accommodation_changed, accommodation_type_changed,
+  accommodation_removed, deleted, changed; nightAudit: completed). Ficam de
+  fora os eventos de hóspede, notas e campos personalizados (dado pessoal) e
+  os de bloqueio.
+
+Mudanças em relação ao desenho de 09/12:
+
+- espelho considerado velho depois de **1 h** sem incremental, não 6 h: o
+  cron roda a cada 15 min;
+- backfill com **2** páginas por execução, não 3, por causa dos 10 ms de CPU
+  do plano Free. A conta de CPU não foi medida: se o backfill parar de andar,
+  é o primeiro suspeito.
+
+**Verificado contra a Cloudbeds real em 09/12:** `modifiedFrom` é lido no
+horário do hotel, não em UTC. `getReservationsWithRateDetails` aceita
+`reservationID` e `includeDeleted`. Volume: de 135 a 160 reservas por mês de
+check-out.
+
+**Documentação dos webhooks** (guia em `.cache/cloudbeds-docs/guias/webhooks.md`):
+a autenticação é o cabeçalho `authHeaderName`/`authHeaderValue` da assinatura,
+porque a Cloudbeds não assina a carga. A resposta 2xx tem de sair em menos de
+2 s; em caso de falha, até 5 tentativas com 1 min entre elas.
+
+Testes: `test/espelho.test.ts` com D1 local (`node:sqlite` e as migrações de
+verdade, `test/d1-local.ts`), 24 testes:
+
+- nenhum dado de hóspede nem de cartão chega ao D1;
+- reserva igual não é regravada;
+- o cron, nas execuções em sequência;
+- incremental incompleto não anda o cursor;
+- o teto do dia;
+- erro numa etapa não derruba as outras;
+- revisão;
+- cobertura;
+- **paridade API × espelho** em desempenho e pace, com uma reserva cancelada
+  depois da data-base;
+- webhook: 503, 401, 405, 400, outra propriedade, carga permitida, exclusão e
+  auditoria noturna;
+- ferramentas lendo do espelho e voltando à API com o motivo;
+- o cron e os webhooks pelo portão.
+
+Total da suíte: 105. **19 provas por sabotagem**, cada uma derrubando o teste
+certo e restaurada idêntica.
+
+O segredo `CLOUDBEDS_WEBHOOK_SECRET` foi gerado direto no `.dev.vars`
+(64 hex, nunca impresso). A simulação do script (10/12) mostrou **nenhuma
+assinatura** na propriedade (X-Request-ID
+57e7b4cf-661c-48e1-b682-29b7812451df-26121011).
+
+**Falta:** assinar os webhooks (`--executar`), **só com o ok do dono**.
 
 **09/12/2026: E1 a E4 feitas e publicadas. Parado antes da primeira escrita
 real em produção**, como combinado (ver "Decisões do dono em 09/12/2026"). O

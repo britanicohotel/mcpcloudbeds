@@ -16,7 +16,10 @@ Claude ──OAuth 2.1──▶ Worker (este repositório) ──RPC──▶ Du
                        │  login delegado ao GitHub,       (um só: 3 req/s, 2 simultâneas, pausa em 429,
                        │  só logins da allowlist           disjuntor, deduplicação, cache no SQLite)
                        ├─ KV: estado do OAuth, cache de cadastros, confirmações de escrita
-                       └─ D1: auditoria das escritas (tabela escritas)
+                       └─ D1: auditoria das escritas e espelho das reservas (sem dado pessoal)
+
+Cron de 15 em 15 min ──▶ espelho no D1 ◀── POST /webhooks/cloudbeds (avisos da Cloudbeds)
+      (também pelo portão)
 ```
 
 ### Como uma escrita acontece pelo chat
@@ -54,6 +57,38 @@ saíram do cache, as deduplicadas, a espera na fila em ms e os 429 recebidos.
 `cloudbeds_desempenho_periodo` e `cloudbeds_pace` reaproveitam leituras: período
 aberto ou recente fica 3 min em cache, período fechado há mais de 30 dias fica
 24 h, e o cadastro de quartos 6 h. `ignorar_cache: true` lê tudo de novo.
+
+## Espelho das reservas no D1
+
+`cloudbeds_desempenho_periodo` e `cloudbeds_pace` leem de um espelho no D1
+quando ele cobre o período, sem chamar a Cloudbeds. O campo `fonte` da resposta
+diz de onde veio (`espelho_d1`, com a hora da sincronização, ou `api_cloudbeds`,
+com o motivo).
+
+- **O que guarda:** reservas, quartos de cada reserva, uma diária por noite e
+  quarto, o cadastro de quartos e as origens. Nada de nome, contato, documento,
+  endereço, notas ou cartão: a gravação é por lista de permitidos.
+- **Cron de 15 em 15 min** (pelo portão), em quatro partes:
+  - **incremental:** reservas modificadas desde a última execução, com 10 min
+    de margem;
+  - **cadastros:** quartos e origens, uma vez por dia;
+  - **backfill:** meses de check-out do mês atual + 24 para trás até jan/2023,
+    2 páginas por execução;
+  - **revisão:** todo dia a partir das 4h, relê o mês passado e os 3 próximos,
+    porque nem toda mudança atualiza a data de modificação.
+- **Webhooks:** criação, status, datas, quartos, exclusão e mudança de origem
+  de reserva, e a auditoria noturna. Cada aviso relê a reserva na hora. A
+  Cloudbeds manda o cabeçalho `X-Britanico-Webhook` combinado na assinatura;
+  sem ele, a resposta é 401.
+- **Quando o espelho não é usado:**
+  - a última sincronização tem mais de 1 h;
+  - o backfill ainda não chegou ao período (o do ano anterior também conta);
+  - foi pedido `ignorar_cache: true`.
+
+  Em todos esses casos, a leitura vai direto à Cloudbeds, como antes.
+- **Plano Free do D1:** 100 mil linhas gravadas por dia. Reserva igual não é
+  regravada. Acima de 80 mil linhas no dia, backfill e revisão esperam o dia
+  seguinte.
 
 Definições das métricas (também vão na resposta de cada ferramenta):
 
@@ -131,7 +166,12 @@ Pré-requisitos: Node 22+, conta Cloudflare, conta GitHub, chave da Cloudbeds.
    npx wrangler secret put GITHUB_CLIENT_SECRET
    npx wrangler secret put COOKIE_ENCRYPTION_KEY   # valor: openssl rand -hex 32
    ```
-8. **Deploy final**: `npm run deploy` (roda tipos e testes antes).
+8. **Deploy final**: `npx wrangler d1 migrations apply cloudbeds_mcp --remote` e
+   `npm run deploy` (roda tipos e testes antes).
+   - **Webhooks do espelho:** grave um valor aleatório em `CLOUDBEDS_WEBHOOK_SECRET`
+     no `.dev.vars` e mande-o ao Worker por pipe. Depois, com o ok do dono:
+     `node scripts/assinar-webhooks.mjs --executar`. Sem o segredo, o webhook
+     responde 503 e o espelho segue só pelo cron.
 9. **Conectar no Claude** — Personalizar → Conectores → Adicionar conector
    personalizado → URL `https://cloudbeds-mcp.<subdominio>.workers.dev/mcp`, sem
    preencher OAuth Client ID/Secret. O Claude descobre o servidor OAuth sozinho,

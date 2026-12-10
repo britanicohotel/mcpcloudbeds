@@ -11,6 +11,12 @@
  *   4. Ferramentas: dados de hóspede completos e cartão nunca (src/privacy.ts).
  *   5. Toda chamada à Cloudbeds passa pelo portão único (Durable Object
  *      PortaoCloudbeds): taxa, concorrência, 429, disjuntor, deduplicação e cache.
+ *      Inclusive as do cron e dos webhooks do espelho.
+ *
+ * Fora do OAuth, só duas entradas:
+ *   - POST /webhooks/cloudbeds: avisos da Cloudbeds, autenticados pelo cabeçalho
+ *     combinado na assinatura (src/espelho/webhook.ts);
+ *   - o cron de 15 em 15 minutos, que mantém o espelho no D1 (src/espelho/).
  */
 import { env } from "cloudflare:workers";
 import OAuthProvider from "@cloudflare/workers-oauth-provider";
@@ -21,6 +27,8 @@ import { GitHubHandler } from "./auth/github-handler";
 import type { Props } from "./auth/utils";
 import type { Auditoria } from "./tools/escrita";
 import { clienteDoAmbiente } from "./cloudbeds/fabrica";
+import { executarCron, processarEvento, type Dependencias } from "./espelho/sincronizar";
+import { receberWebhook, ROTA_WEBHOOK } from "./espelho/webhook";
 import { registerTools } from "./tools/register";
 
 export { PortaoCloudbeds } from "./cloudbeds/portao-do";
@@ -59,6 +67,8 @@ function createServer() {
 		// handler MCP); fora dele, não — por isso a allowlist usa ctx.props (gate.ts).
 		quemChama: () => (getMcpAuthContext()?.props as Props | undefined)?.login,
 		auditoria: auditoriaD1,
+		// Espelho das reservas: as análises leem dele quando ele cobre o período.
+		db: env.DB,
 	});
 	return server;
 }
@@ -69,7 +79,7 @@ const apiHandler = {
 	fetch: withAllowlist((request, bindings, ctx) => mcpHandler(request, bindings, ctx)),
 } satisfies ExportedHandler<Env>;
 
-export default new OAuthProvider<Env>({
+const oauth = new OAuthProvider<Env>({
 	apiHandler,
 	apiRoute: "/mcp",
 	authorizeEndpoint: "/authorize",
@@ -85,3 +95,36 @@ export default new OAuthProvider<Env>({
 	// disponível como alternativa).
 	clientIdMetadataDocumentEnabled: true,
 });
+
+/** O espelho fala com a Cloudbeds pelo mesmo portão das ferramentas. */
+function dependenciasDoEspelho(e: Env): Dependencias {
+	return {
+		db: e.DB,
+		makeClient: () => clienteDoAmbiente(e),
+		temChave: !!e.CLOUDBEDS_API_KEY?.trim(),
+		tz: e.HOTEL_TIMEZONE || "America/Sao_Paulo",
+	};
+}
+
+export default {
+	fetch(request, e, ctx) {
+		if (new URL(request.url).pathname === ROTA_WEBHOOK) {
+			return receberWebhook(request, {
+				db: e.DB,
+				segredo: e.CLOUDBEDS_WEBHOOK_SECRET,
+				propertyId: e.CLOUDBEDS_PROPERTY_ID,
+				processar: (id, ev) => processarEvento(dependenciasDoEspelho(e), id, ev),
+				waitUntil: (p) => ctx.waitUntil(p),
+			});
+		}
+		return oauth.fetch(request, e, ctx);
+	},
+	scheduled(_controller, e, ctx) {
+		ctx.waitUntil(
+			executarCron(dependenciasDoEspelho(e)).then((rel) =>
+				// Só contagens, cursores e mensagens de erro: nenhum dado de hóspede.
+				console.log(JSON.stringify({ evento: "espelho_cron", ...rel })),
+			),
+		);
+	},
+} satisfies ExportedHandler<Env>;

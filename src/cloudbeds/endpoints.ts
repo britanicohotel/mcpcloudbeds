@@ -49,6 +49,10 @@ export interface ReservationWithRates {
 	dateCreated?: string;
 	dateCreatedUTC?: string;
 	dateCancelled?: string | null;
+	/** Os três abaixo: confirmados na resposta real em 09/12/2026 (ESTADO.md). */
+	dateCancelledUTC?: string | null;
+	dateModified?: string;
+	dateModifiedUTC?: string;
 	reservationCheckIn?: string;
 	reservationCheckOut?: string;
 	sourceName?: string;

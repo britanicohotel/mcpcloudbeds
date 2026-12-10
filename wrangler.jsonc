@@ -7,6 +7,7 @@
  *   GITHUB_CLIENT_ID       OAuth App do GitHub usada no login
  *   GITHUB_CLIENT_SECRET
  *   COOKIE_ENCRYPTION_KEY  `openssl rand -hex 32`
+ *   CLOUDBEDS_WEBHOOK_SECRET  valor do cabeçalho X-Britanico-Webhook dos webhooks
  *
  * Em desenvolvimento local os mesmos nomes vão em `.dev.vars` (fora do git).
  */
@@ -58,7 +59,7 @@
   ],
   "d1_databases": [
     {
-      // Espelho das reservas (Fase 3). Sem dados pessoais de hóspede.
+      // Auditoria das escritas e espelho das reservas (E5). Sem dados pessoais de hóspede.
       "binding": "DB",
       "database_name": "cloudbeds_mcp",
       // Criado em 24/11/2026 com `npx wrangler d1 create cloudbeds_mcp`
@@ -67,6 +68,11 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Sincronização do espelho no D1 (src/espelho/sincronizar.ts). Plano Free:
+  // até 5 crons por conta; este é o único.
+  "triggers": {
+    "crons": ["*/15 * * * *"]
+  },
   "observability": {
     "enabled": true
   },
@@ -77,8 +83,8 @@
     // Esta lista controla três coisas ao mesmo tempo: barra o deploy sem estes
     // segredos, define quais nomes o `wrangler dev` lê do .dev.vars e quais o
     // `npm run cf-typegen` tipa no Env. Só entram segredos sem os quais o
-    // Worker não deve ir para o ar. CLOUDBEDS_API_KEY (e, na Fase 4,
-    // CLOUDBEDS_WEBHOOK_SECRET) podem faltar e ficam FORA: tipados à mão como
+    // Worker não deve ir para o ar. CLOUDBEDS_API_KEY e
+    // CLOUDBEDS_WEBHOOK_SECRET podem faltar e ficam FORA: tipados à mão como
     // opcionais em src/env.d.ts. Ver ESTADO.md.
     "required": [
       "GITHUB_CLIENT_ID",

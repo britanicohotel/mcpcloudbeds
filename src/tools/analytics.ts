@@ -7,6 +7,7 @@ import {
 } from "../cloudbeds/endpoints";
 import { addDays, assertIsoDate, diffDays, shiftLastYear, type ComparisonMode } from "../analytics/dates";
 import { DEFINITIONS, extractNights, groupBy, kpis, variation } from "../analytics/metrics";
+import { estadiasDoEspelho, quartosFisicosDoEspelho } from "../espelho/d1";
 
 /** Estadias mais longas que isto, que começam no período e terminam depois, ficam de fora. */
 export const MAX_LOS = 14;
@@ -34,6 +35,41 @@ export function prazoDoCache(fim: string, hoje = new Date().toISOString().slice(
 }
 
 export type GroupKey = "source" | "roomType" | "date" | "month" | "weekday";
+
+/**
+ * De onde vêm as reservas. O espelho no D1 só é escolhido quando cobre o
+ * período (register.ts, espelhoCobre); a API é sempre a alternativa.
+ */
+export type Fonte =
+	| { tipo: "espelho"; db: D1Database; sincronizadoEm: string }
+	| { tipo: "api"; motivo?: string };
+
+type Estadias = { reservations: ReservationWithRates[] };
+
+function estadias(client: CloudbedsClient, fonte: Fonte | undefined, start: string, end: string, includeCanceled: boolean, cache?: OpcoesCache): Promise<Estadias> {
+	if (fonte?.tipo === "espelho") return estadiasDoEspelho(fonte.db, start, end, includeCanceled).then((reservations) => ({ reservations }));
+	return fetchStays(client, start, end, includeCanceled, cache);
+}
+
+async function quartos(client: CloudbedsClient, fonte: Fonte | undefined, override: number | undefined, cache?: OpcoesCache): Promise<number> {
+	if (!(override && override > 0) && fonte?.tipo === "espelho") {
+		const n = await quartosFisicosDoEspelho(fonte.db);
+		if (n > 0) return n;
+	}
+	return roomCount(client, override, cache);
+}
+
+function descreverFonte(fonte: Fonte | undefined) {
+	return fonte?.tipo === "espelho"
+		? { tipo: "espelho_d1", sincronizado_em: fonte.sincronizadoEm }
+		: { tipo: "api_cloudbeds", ...(fonte?.motivo ? { motivo_sem_espelho: fonte.motivo } : {}) };
+}
+
+function observacaoDaFonte(fonte: Fonte | undefined): string {
+	return fonte?.tipo === "espelho"
+		? `Reservas lidas do espelho no D1, sincronizado com a Cloudbeds em ${fonte.sincronizadoEm} (cron de 15 em 15 minutos e webhooks). Para ler direto da Cloudbeds, use ignorar_cache: true.`
+		: `Estadias com mais de ${MAX_LOS} noites além do fim do período podem ficar de fora.`;
+}
 
 export function validatePeriod(start: string, end: string, maxDays: number): number {
 	assertIsoDate(start, "início");
@@ -98,12 +134,13 @@ export async function performance(
 		rooms?: number;
 		maxDays: number;
 		cache?: OpcoesCache;
+		fonte?: Fonte;
 	},
 ) {
 	const nightsInPeriod = validatePeriod(args.start, args.end, args.maxDays);
-	const rooms = await roomCount(client, args.rooms, args.cache);
+	const rooms = await quartos(client, args.fonte, args.rooms, args.cache);
 
-	const cur = await fetchStays(client, args.start, args.end, false, args.cache);
+	const cur = await estadias(client, args.fonte, args.start, args.end, false, args.cache);
 	const curNights = extractNights(cur.reservations, { start: args.start, end: args.end });
 	const atual = {
 		periodo: { inicio: args.start, fim: args.end, noites: nightsInPeriod },
@@ -120,7 +157,7 @@ export async function performance(
 		const lyStart = shiftLastYear(args.start, args.mode);
 		const lyEnd = shiftLastYear(args.end, args.mode);
 		const lyNightsInPeriod = diffDays(lyStart, lyEnd) + 1;
-		const ly = await fetchStays(client, lyStart, lyEnd, false, args.cache);
+		const ly = await estadias(client, args.fonte, lyStart, lyEnd, false, args.cache);
 		const lyNights = extractNights(ly.reservations, { start: lyStart, end: lyEnd });
 		const lyKpis = kpis(lyNights.nights, rooms, lyNightsInPeriod);
 		anoAnterior = {
@@ -142,9 +179,10 @@ export async function performance(
 		definicoes: DEFINITIONS,
 		observacoes: [
 			"Quartos físicos contados pelo cadastro atual; quarto bloqueado ou desativado no passado não é descontado da capacidade.",
-			`Estadias com mais de ${MAX_LOS} noites além do fim do período podem ficar de fora.`,
+			observacaoDaFonte(args.fonte),
 			"Reservas canceladas e no-show não entram.",
 		],
+		fonte: descreverFonte(args.fonte),
 		// Requisições que de fato saíram (sem as respondidas pelo cache do portão).
 		chamadas_cloudbeds: client.diagnostico.chamadas_cloudbeds,
 	};
@@ -161,12 +199,13 @@ export async function pace(
 		maxDays: number;
 		groupBy: GroupKey[];
 		cache?: OpcoesCache;
+		fonte?: Fonte;
 	},
 ) {
 	const nightsInPeriod = validatePeriod(args.start, args.end, args.maxDays);
-	const rooms = await roomCount(client, args.rooms, args.cache);
+	const rooms = await quartos(client, args.fonte, args.rooms, args.cache);
 
-	const cur = await fetchStays(client, args.start, args.end, true, args.cache);
+	const cur = await estadias(client, args.fonte, args.start, args.end, true, args.cache);
 	const curNights = extractNights(cur.reservations, { start: args.start, end: args.end, asOf: args.asOf });
 
 	const lyStart = shiftLastYear(args.start, args.mode);
@@ -178,7 +217,7 @@ export async function pace(
 		return d.getTime();
 	})();
 
-	const ly = await fetchStays(client, lyStart, lyEnd, true, args.cache);
+	const ly = await estadias(client, args.fonte, lyStart, lyEnd, true, args.cache);
 	const lyAtDate = extractNights(ly.reservations, { start: lyStart, end: lyEnd, asOf: lyAsOf });
 	const lyFinal = extractNights(ly.reservations, { start: lyStart, end: lyEnd });
 
@@ -212,7 +251,9 @@ export async function pace(
 			"A carteira do ano anterior é reconstruída pela data de criação e de cancelamento de cada reserva.",
 			"Os valores das diárias são os de hoje: alteração de tarifa, datas ou quartos feita depois da data base não é desfeita.",
 			"Para o pace oficial, compare com o relatório 'Pace - Variação ano a ano' da Cloudbeds.",
+			observacaoDaFonte(args.fonte),
 		],
+		fonte: descreverFonte(args.fonte),
 		// Requisições que de fato saíram (sem as respondidas pelo cache do portão).
 		chamadas_cloudbeds: client.diagnostico.chamadas_cloudbeds,
 	};

@@ -430,8 +430,11 @@ describe("portão da Cloudbeds — ninguém fura o portão", () => {
 	});
 
 	it("só o portão (e o login do GitHub) chamam fetch", () => {
+		// O fetch global, chamado ou repassado. Não contam o método fetch() de um
+		// handler nem oauth.fetch(...), que não saem para a rede.
+		const chamaFetch = /(?<![.\w])fetch\((?![^)]*\)\s*\{)|(?<![.\w])fetch\.bind\(/;
 		const chamam = Object.entries(fontes)
-			.filter(([, codigo]) => /\bfetch\(|fetch\.bind\(/.test(codigo))
+			.filter(([, codigo]) => chamaFetch.test(codigo))
 			.map(([arquivo]) => arquivo)
 			.sort();
 		expect(chamam).toEqual([

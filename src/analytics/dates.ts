@@ -66,3 +66,43 @@ export function parseCloudbedsDateTime(
 export function todayIn(timeZone: string, now = new Date()): string {
 	return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
+
+/**
+ * "YYYY-MM-DD HH:MM:SS" no fuso do hotel: o formato e o fuso em que a Cloudbeds
+ * lê modifiedFrom/modifiedTo (verificado em 09/12/2026, ESTADO.md).
+ */
+export function localDateTime(timeZone: string, now = new Date()): string {
+	const p = Object.fromEntries(
+		new Intl.DateTimeFormat("en-CA", {
+			timeZone,
+			hourCycle: "h23",
+			year: "numeric",
+			month: "2-digit",
+			day: "2-digit",
+			hour: "2-digit",
+			minute: "2-digit",
+			second: "2-digit",
+		})
+			.formatToParts(now)
+			.map((x) => [x.type, x.value]),
+	);
+	return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+}
+
+/** Soma minutos a "YYYY-MM-DD HH:MM:SS" sem mudar de fuso (aritmética ingênua, em UTC). */
+export function addMinutesLocal(value: string, minutes: number): string {
+	const t = Date.parse(`${value.replace(" ", "T")}Z`) + minutes * 60_000;
+	return new Date(t).toISOString().slice(0, 19).replace("T", " ");
+}
+
+/** Mês "YYYY-MM" somado de n meses. */
+export function addMonths(month: string, n: number): string {
+	const [y, m] = month.split("-").map(Number) as [number, number];
+	const d = new Date(Date.UTC(y, m - 1 + n, 1));
+	return d.toISOString().slice(0, 7);
+}
+
+/** Último dia do mês "YYYY-MM". */
+export function lastDayOfMonth(month: string): string {
+	return addDays(`${addMonths(month, 1)}-01`, -1);
+}
