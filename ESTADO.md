@@ -37,8 +37,28 @@ Atualizado no mesmo commit de cada fase.
 
 ## Onde parou
 
-**10/12/2026, tarde: E5 publicada (versão `ec4ad7a3`). Os webhooks NÃO estão
-assinados: isso espera o ok do dono.**
+**10/12/2026, tarde: E5 publicada (versão `ec4ad7a3`) e webhooks assinados
+(12:2x UTC, com o ok do dono: "Pode assinar").**
+
+- 9 assinaturas na propriedade, todas para
+  `https://cloudbeds-mcp.reservas-1f7.workers.dev/webhooks/cloudbeds`, com o
+  cabeçalho `X-Britanico-Webhook`. Cada `postWebhook` respondeu HTTP 200, e
+  depois `getWebhooks` listou as 9. IDs (para `deleteWebhook`, se um dia
+  precisar):
+  - reservation/created `e2f8d733f9693cd5cc8b71abf17458d2`;
+  - reservation/status_changed `dd80ce0d908c7b3cf521bec4c61685b0`;
+  - reservation/dates_changed `c1d4be69f67e629725628bfdc390639d`;
+  - reservation/accommodation_changed `2822363649c11b4beee0832ff30bd420`;
+  - reservation/accommodation_type_changed `895371f2b6f7ec4c376d40fcfc9764cf`;
+  - reservation/accommodation_removed `2810cd13edaffd4fc5f1c42957a7b6df`;
+  - reservation/deleted `91505a6b5a0ea7e7205600de2deefbc7`;
+  - reservation/changed `8a485e57c788e496920443ca07a29310`;
+  - nightAudit/completed `ebca71d291f37cc9909af9030bd5a681`;
+- **a confirmar:** o primeiro aviso real. Às 12:24 UTC, `eventos_webhook`
+  ainda estava vazia. Quando uma reserva mudar, deve aparecer uma linha com
+  `processado_em` preenchido. Se a Cloudbeds entregar sem o cabeçalho, o
+  conector responde 401 e nada é gravado: a tabela fica vazia mesmo com
+  reservas mudando, e esse é o sinal;
 
 - migração `0002_espelho.sql` aplicada no D1 remoto (11:5x UTC);
 - deploy com o cron `*/15 * * * *`; segredo `CLOUDBEDS_WEBHOOK_SECRET` mandado
@@ -215,7 +235,7 @@ O segredo `CLOUDBEDS_WEBHOOK_SECRET` foi gerado direto no `.dev.vars`
 assinatura** na propriedade (X-Request-ID
 57e7b4cf-661c-48e1-b682-29b7812451df-26121011).
 
-**Falta:** assinar os webhooks (`--executar`), **só com o ok do dono**.
+Assinatura feita em 10/12 com o ok do dono (ver "Onde parou").
 
 **09/12/2026: E1 a E4 feitas e publicadas. Parado antes da primeira escrita
 real em produção**, como combinado (ver "Decisões do dono em 09/12/2026"). O
