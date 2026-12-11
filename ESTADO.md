@@ -37,6 +37,36 @@ Atualizado no mesmo commit de cada fase.
 
 ## Onde parou
 
+**11/12/2026, 05:45 UTC: backfill completo e espelho conferido contra a
+Cloudbeds.** A E5 está terminada.
+
+- `backfill_completo = 1`, cobertura desde 01/01/2023. Começou às 12:15 UTC de
+  10/12 e acabou às 05:45 UTC de 11/12, umas 17,5 h. O acompanhamento olhou o
+  estado a cada 5 min e não viu erro nem execução parada. **Os 10 ms de CPU
+  do plano Free aguentaram 2 páginas por execução nos meses cheios.**
+- Linhas gravadas: ~50 mil em 10/12 e 28 mil em 11/12 (UTC), abaixo do teto de
+  80 mil. No D1: 9.467 reservas (check-ins desde 28/12/2022), 29.232 diárias e
+  10.194 quartos de reserva.
+- Webhooks até 05:51 UTC de 11/12: 15 avisos de reserva processados (14
+  "reserva atualizada", 1 "sem mudança") e o primeiro `nightAudit/completed`
+  às 05:01 UTC, ignorado por desenho, porque não traz reserva.
+- **Paridade:** o mesmo `performance()` do conector rodou pelo espelho em
+  produção (`fonte: espelho_d1`, 0 chamadas) e lendo direto da Cloudbeds por
+  um script local com a chave do `.dev.vars` (em série, 2 req/s, 7 chamadas
+  por mês). Os dois deram números idênticos, ao centavo, em room nights,
+  receita, ocupação, ADR, RevPAR, reservas e cada origem, nos períodos:
+  - out/2025, com o ano anterior 02/10 a 01/11/2024;
+  - out/2026 (436 room nights, 173.638,73, o mesmo valor já conferido contra a
+    contabilidade), com o ano anterior 02/10 a 01/11/2025.
+
+  Só os contadores do diagnóstico diferem, e isso é esperado: a API busca por
+  janela de check-out (até `fim + 1 + MAX_LOS`), que traz reservas sem noite no
+  período; o espelho seleciona pelas noites do período. Exemplo de out/2026:
+  216 lidas pela API e 152 pelo espelho.
+- Esta sessão do Claude Code ainda tinha a lista velha de ferramentas: sem
+  `ignorar_cache` no esquema, o cliente mandou `"true"` como texto e o
+  servidor recusou. Por isso o lado da API rodou por script local.
+
 **10/12/2026, 14h UTC: escrita pelo chat do Claude verificada** (pedido do
 dono; criada, confirmada e cancelada por ele numa conversa nova do Claude).
 
@@ -433,8 +463,9 @@ Para resolver:
 correções em 24/11/2026, descritas em "Verificação com a chave real" e
 "Correções de 24/11/2026".
 
-Da Fase 5 ainda falta o que depende de outras fases: o backfill e os números de
-out/2026 pelo D1 (Fase 3) e a execução do script de webhooks (Fase 4).
+O que a Fase 5 deixou para depois já foi feito: os webhooks foram assinados em
+10/12. O backfill e os números de out/2026 pelo D1 foram conferidos em 11/12:
+batem com a API ao centavo (ver "Onde parou").
 
 - **Chaves:**
   - no Worker: a chave única nova, desde 09/12;
@@ -457,7 +488,7 @@ out/2026 pelo D1 (Fase 3) e a execução do script de webhooks (Fase 4).
 | 2 | Catálogo de endpoints e leitura genérica | pendente |
 | 3 | Espelho no D1 + cron de sincronização | pendente |
 | 4 | Webhooks (código e testes, sem assinar) | pendente |
-| 5 | Verificação com a chave real | verificação e correções feitas 24/11/2026; backfill e D1 dependem da Fase 3 |
+| 5 | Verificação com a chave real | verificação e correções feitas 24/11/2026; backfill e paridade do D1 conferidos 11/12/2026 |
 | 6 | Escrita operacional com prévia e confirmação | pendente, só com ok explícito |
 | 7 | Deploy automático (Workers Builds) | pendente |
 
